@@ -93,6 +93,65 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
             const Align(
               alignment: Alignment.centerLeft,
               child: Text(
+                'Energía',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Sueño profundo: pantalla y Bluetooth apagados, consumo mínimo.',
+                style: TextStyle(color: V.dim, fontSize: 12),
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      backgroundColor: V.surface,
+                      title: const Text('¿Apagar la hebilla?'),
+                      content: const Text(
+                        'Para volver a encenderla apretá el botón RST de la placa (o reenchufá el USB). La app no la va a ver hasta entonces.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Cancelar'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Apagar'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true) {
+                    await widget.ble.sleepDevice();
+                    if (context.mounted) Navigator.pop(context);
+                  }
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: V.text,
+                  side: const BorderSide(color: V.borderHi),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+                child: const Text('Apagar hebilla'),
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Divider(height: 1),
+            const SizedBox(height: 16),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
                 'Seguridad',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),

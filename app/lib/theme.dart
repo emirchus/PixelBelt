@@ -55,7 +55,11 @@ ThemeData pixelTheme() {
     primaryTextTheme: text,
     iconTheme: const IconThemeData(color: V.text),
     dividerColor: V.border,
-    dividerTheme: const DividerThemeData(color: V.border, thickness: 1, space: 1),
+    dividerTheme: const DividerThemeData(
+      color: V.border,
+      thickness: 1,
+      space: 1,
+    ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: V.cyan),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: V.surface,

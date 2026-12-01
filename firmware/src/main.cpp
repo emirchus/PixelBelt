@@ -3,8 +3,17 @@
 #include <ArduinoJson.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
 #include <LittleFS.h>
 #include <TFT_eSPI.h>
+
+#ifdef HEBILLA_DEBUG
+#define DBG(...) Serial.printf(__VA_ARGS__)
+#else
+#define DBG(...) ((void)0)  // Serial sobre USB CDC puede bloquear hasta 100 ms sin host
+#endif
 
 #define PIN_POWER_ON 15  // habilita el display/periféricos con batería
 #define PIN_BL 38
@@ -58,8 +67,11 @@ State st;
 volatile bool dirty = true;
 bool noSave = false;  // comandos de vista previa (p.ej. arrastrar el brillo) no escriben a flash
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-String pendingJson;
-volatile bool hasPending = false;
+// Cola de comandos BLE -> loop(): buffers fijos, sin heap ni carreras.
+#define CQ_N 4
+#define CQ_LEN 512
+char cmdQ[CQ_N][CQ_LEN];
+uint8_t cqH = 0, cqT = 0;
 
 // ---------- utilidades ----------
 
@@ -78,7 +90,7 @@ String toAscii(const String& in) {
     if (c == 0xC3 && i + 1 < in.length()) {
       uint8_t d = in[++i];
       const char* from = "\xA1\xA9\xAD\xB3\xBA\xB1\xBC\x81\x89\x8D\x93\x9A\x91\x9C";
-      const char* to   = "aeiouenAEIOUNU";
+      const char* to   = "aeiounuAEIOUNU";
       // from: á é í ó ú ñ ü Á É Í Ó Ú Ñ Ü
       const char* p = strchr(from, d);
       out += p ? to[p - from] : '?';
@@ -150,20 +162,20 @@ void render() {
     return;
   }
   tft.fillScreen(s.bg);
-  if (s.mode == MODE_TEXT) drawWrapped(toAscii(s.text), s.fg, s.bg, s.size);
+  if (s.mode == MODE_TEXT) drawWrapped(s.text, s.fg, s.bg, s.size);
 }
 
 void animTick() {
   static uint32_t last = 0;
   static uint16_t hue = 0;
+  if (st.mode != MODE_ANIM) return;
+  uint32_t period = map(constrain(st.speed, 1, 10), 1, 10, 120, 15);
+  if (millis() - last < period) return;
+  last = millis();
   State s;
   portENTER_CRITICAL(&mux);
   s = st;
   portEXIT_CRITICAL(&mux);
-  if (s.mode != MODE_ANIM) return;
-  uint32_t period = map(constrain(s.speed, 1, 10), 1, 10, 120, 15);
-  if (millis() - last < period) return;
-  last = millis();
   hue = (hue + 4) % 360;
   // HSV (s=1,v=1) -> RGB
   float h = hue / 60.0f;
@@ -181,7 +193,7 @@ void animTick() {
   }
   uint16_t bg = tft.color565(r, g, b);
   tft.fillScreen(bg);
-  drawWrapped(toAscii(s.text), s.fg, bg, s.size);
+  drawWrapped(s.text, s.fg, bg, s.size);
 }
 
 // ---------- persistencia (autoarranque) ----------
@@ -222,7 +234,7 @@ void loadState() {
   if (!prefs.isKey("mode")) { prefs.end(); return; }
   State s;
   s.mode = (Mode)prefs.getUChar("mode", MODE_TEXT);
-  s.text = prefs.getString("text", "Hebilla");
+  s.text = toAscii(prefs.getString("text", "Hebilla"));
   s.fg = prefs.getUShort("fg", TFT_WHITE);
   s.bg = prefs.getUShort("bg", TFT_BLACK);
   s.size = prefs.getUChar("size", 3);
@@ -250,7 +262,7 @@ void ack(const String& msg) {
   if (!stateChar) return;
   stateChar->setValue((const uint8_t*)msg.c_str(), msg.length());
   stateChar->notify();
-  Serial.printf("ack '%s' subs=%u\n", msg.c_str(), stateChar->getSubscribedCount());
+  DBG("ack '%s'\n", msg.c_str());
 }
 
 void gifStop() {
@@ -278,12 +290,12 @@ void gifTick() {
   uint32_t hdr = 2 + 2 * pCount;
   pFile.seek(hdr + (uint32_t)pIdx * GF_BYTES);
   if (pFile.read(gifStage, GF_BYTES) != GF_BYTES) return;
-  static uint16_t line[GF_W * 2];
+  static uint16_t line[GF_W * 4];
   const uint16_t* src = (const uint16_t*)gifStage;
   for (int y = 0; y < GF_H; y++) {
     for (int x = 0; x < GF_W; x++) line[2 * x] = line[2 * x + 1] = src[y * GF_W + x];
-    tft.pushImage(0, 2 * y, GF_W * 2, 1, line);
-    tft.pushImage(0, 2 * y + 1, GF_W * 2, 1, line);
+    memcpy(line + GF_W * 2, line, GF_W * 4);
+    tft.pushImage(0, 2 * y, GF_W * 2, 2, line);
   }
   pNext = millis() + constrain((int)pDelays[pIdx], 20, 5000);
   pIdx = (pIdx + 1) % pCount;
@@ -297,7 +309,6 @@ void gifProcess() {
     if (gWriting) gWrite.close();
     LittleFS.remove("/anim.tmp");
     LittleFS.remove("/anim.bin");
-    Serial.printf("gif begin: n=%u fs_total=%u used=%u\n", gCount, LittleFS.totalBytes(), LittleFS.usedBytes());
     gWrite = LittleFS.open("/anim.tmp", "w");
     gWriting = (bool)gWrite;
     if (gWriting) {
@@ -305,7 +316,6 @@ void gifProcess() {
       gWrite.write((uint8_t*)gDelays, gCount * 2);
       ack("begin");
     } else {
-      Serial.println("gif begin: no se pudo abrir /anim.tmp");
       ack("err");
     }
   }
@@ -313,7 +323,7 @@ void gifProcess() {
     int i = gFrameEnd;
     gFrameEnd = -1;
     if (gWriting && gWrite.write(gifStage, GF_BYTES) == GF_BYTES) ack("f" + String(i));
-    else { Serial.printf("gif frame %d: error de escritura\n", i); ack("err"); }
+    else ack("err");
   }
   if (gPlayFlag) {
     gPlayFlag = false;
@@ -395,16 +405,20 @@ void snReset() {
   ack("s0");
 }
 
-void snDie() {
-  snAlive = false;
+void gameOverlay(const char* title, const String& sub) {
   tft.fillRect(40, 48, 240, 74, TFT_BLACK);
   tft.drawRect(40, 48, 240, 74, TFT_WHITE);
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_WHITE);
   tft.setTextSize(3);
-  tft.drawString("GAME OVER", 160, 74);
+  tft.drawString(title, 160, 74);
   tft.setTextSize(2);
-  tft.drawString("Puntos " + String(snScore), 160, 104);
+  tft.drawString(sub, 160, 104);
+}
+
+void snDie() {
+  snAlive = false;
+  gameOverlay("GAME OVER", "Puntos " + String(snScore));
   ack("o" + String(snScore));
 }
 
@@ -461,17 +475,6 @@ int pgOldPy, pgOldAy, pgOldBx, pgOldBy;
 float pgBx, pgBy, pgVx, pgVy;
 bool pgAlive = false;
 uint32_t pgNext = 0, pgServeAt = 0;
-
-void gameOverlay(const char* title, const String& sub) {
-  tft.fillRect(40, 48, 240, 74, TFT_BLACK);
-  tft.drawRect(40, 48, 240, 74, TFT_WHITE);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_WHITE);
-  tft.setTextSize(3);
-  tft.drawString(title, 160, 74);
-  tft.setTextSize(2);
-  tft.drawString(sub, 160, 104);
-}
 
 void pgDrawScore() {
   tft.fillRect(110, 4, 100, 20, TFT_BLACK);
@@ -870,12 +873,7 @@ void drawReset() {
   tft.fillScreen(TFT_BLACK);
 }
 
-// Reproductor: la app manda el cuadro como imagen (img_blit) y luego
-// actualiza la barra de progreso con rectángulos.
-void playerReset() {
-  dqHead = dqTail = 0;
-  tft.fillScreen(TFT_BLACK);
-}
+// Reproductor: la app manda el cuadro (img_blit) y la barra con rectángulos; mismo reset que el dibujo.
 
 void drawTick() {
   while (dqTail != dqHead) {
@@ -926,7 +924,7 @@ void drawTick() {
 bool pairingOpen = false;
 uint32_t pairingUntil = 0, pairingPass = 0;
 volatile bool pairingDone = false;
-volatile bool pairReq = false, forgetReq = false;
+volatile bool pairReq = false, forgetReq = false, sleepReq = false;
 volatile bool linkUp = false, linkAuthed = false;
 volatile uint16_t linkHandle = 0;
 volatile uint32_t linkAt = 0;
@@ -975,6 +973,26 @@ void pairTick() {
   }
 }
 
+// Sueño profundo: pantalla y radio apagados, consumo mínimo. Se despierta
+// con el botón RST (o reenchufando el USB); si hay botón KEY, también con él.
+void goToSleep() {
+  gameOverlay("APAGADA", "RST para volver");
+  delay(2000);
+  ledcWrite(0, 0);
+  tft.writecommand(0x28);  // display off
+  tft.writecommand(0x10);  // sleep in
+  pinMode(PIN_BL, OUTPUT);
+  digitalWrite(PIN_BL, LOW);
+  gpio_hold_en((gpio_num_t)PIN_BL);
+  digitalWrite(PIN_POWER_ON, LOW);
+  gpio_hold_en((gpio_num_t)PIN_POWER_ON);
+  gpio_deep_sleep_hold_en();
+  NimBLEDevice::deinit(true);
+  rtc_gpio_pullup_en(GPIO_NUM_14);
+  esp_sleep_enable_ext0_wakeup(GPIO_NUM_14, 0);
+  esp_deep_sleep_start();
+}
+
 void forgetAll() {
   NimBLEDevice::deleteAllBonds();
   if (linkUp) NimBLEDevice::getServer()->disconnect(linkHandle);
@@ -1012,6 +1030,12 @@ int16_t stDropX[40], stDropY[40];
 uint8_t stDropSp[40];
 uint8_t stFlash = 0;
 uint32_t stNextBolt = 0;
+
+static inline uint32_t fxRnd() {
+  static uint32_t x = 2463534242u;
+  x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+  return x;
+}
 
 static inline uint16_t fxScale(uint16_t c, uint8_t b) {
   uint16_t r = ((c >> 11) & 31) * b >> 8, g = ((c >> 5) & 63) * b >> 8, bl = (c & 31) * b >> 8;
@@ -1178,7 +1202,7 @@ void fxTick() {
             fxHeat[src - FX_W] = 0;
             continue;
           }
-          int wind = random(0, 4);
+          int wind = fxRnd() & 3;
           int dstX = x - wind + 1;
           if (dstX < 0) dstX = 0;
           else if (dstX >= FX_W) dstX = FX_W - 1;
@@ -1314,8 +1338,7 @@ void fxTick() {
         int cx = 80 + ((int)(fxSin[(uint8_t)(rdAng[i] + 64)] - 128) * (int)rdRad[i]) / 400;
         int cy = 42 + ((int)(fxSin[rdAng[i]] - 128) * (int)rdRad[i]) / 400;
         if (cx < 1 || cx >= FX_W - 1 || cy < 1 || cy >= FX_H - 1) continue;
-        uint8_t b = rdLife[i] * 6;
-        if (b > 255) b = 255;
+        uint8_t b = min(255, rdLife[i] * 6);
         uint16_t c = fxScale(green, b);
         fxBuf[cy * FX_W + cx] = c;
         fxBuf[cy * FX_W + cx + 1] = c;
@@ -1463,7 +1486,7 @@ void gameProcess() {
       st.mode = MODE_GAME;
       portEXIT_CRITICAL(&mux);
       while (popKey()) {}
-      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) playerReset(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
+      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) drawReset(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
       if (r == 8 && !fxNoSave) saveFx(true);
       if (r != 8) fxStarted = -1;
     } else if (r == -1 && st.mode == MODE_GAME) {
@@ -1482,19 +1505,32 @@ void gameProcess() {
 
 // ---------- comandos ----------
 
-void applyCommand(const String& json) {
+void applyCommand(const char* json) {
   noSave = false;
   JsonDocument doc;
   if (deserializeJson(doc, json)) return;
   const char* c = doc["c"] | "";
 
-  portENTER_CRITICAL(&mux);
   if (!strcmp(c, "text")) {
+    String t = toAscii(doc["t"] | "");  // asigna heap: fuera de la sección crítica
+    uint16_t fg = parseColor(doc["fg"] | "#FFFFFF", TFT_WHITE);
+    uint16_t bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
+    uint8_t size = constrain((int)(doc["size"] | 3), 1, 8);
+    portENTER_CRITICAL(&mux);
     st.mode = MODE_TEXT;
-    st.text = doc["t"] | "";
-    st.fg = parseColor(doc["fg"] | "#FFFFFF", TFT_WHITE);
-    st.bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
-    st.size = constrain((int)(doc["size"] | 3), 1, 8);
+    st.text = t;
+    st.fg = fg; st.bg = bg; st.size = size;
+    dirty = true;
+    portEXIT_CRITICAL(&mux);
+    return;
+  }
+  if (!strcmp(c, "img_show")) {
+    DBG("img_show: chunks=%u bytes=%u bad=%u (esperado %u)\n", rxChunks, rxBytes, rxBad, IMG_BYTES);
+    rxChunks = rxBytes = rxBad = 0;
+  }
+
+  portENTER_CRITICAL(&mux);
+  if (false) {
   } else if (!strcmp(c, "color")) {
     st.mode = MODE_COLOR;
     st.bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
@@ -1516,6 +1552,8 @@ void applyCommand(const String& json) {
     gameReq = 8;
   } else if (!strcmp(c, "img_blit")) {
     imgBlit = true;
+  } else if (!strcmp(c, "sleep")) {
+    sleepReq = true;
   } else if (!strcmp(c, "pair")) {
     pairReq = true;
   } else if (!strcmp(c, "forget")) {
@@ -1526,12 +1564,6 @@ void applyCommand(const String& json) {
   } else if (!strcmp(c, "img_show")) {
     st.mode = MODE_IMAGE;
     saveImgFlag = true;
-    Serial.printf("img_show: chunks=%u bytes=%u bad=%u (esperado %u)\n", rxChunks,
-                  rxBytes, rxBad, IMG_BYTES);
-    Serial.printf("primeros bytes: %02X %02X %02X %02X %02X %02X\n",
-                  ((uint8_t*)imgBuf)[0], ((uint8_t*)imgBuf)[1], ((uint8_t*)imgBuf)[2],
-                  ((uint8_t*)imgBuf)[3], ((uint8_t*)imgBuf)[4], ((uint8_t*)imgBuf)[5]);
-    rxChunks = rxBytes = rxBad = 0;
   } else if (!strcmp(c, "bright")) {
     st.bright = constrain((int)(doc["v"] | 200), 0, 255);
     noSave = doc["p"] | false;
@@ -1547,8 +1579,13 @@ void applyCommand(const String& json) {
 class CmdCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
     std::string v = c->getValue();
-    pendingJson = String(v.c_str());
-    hasPending = true;  // se procesa en loop(), no en la tarea BLE
+    if (v.size() >= CQ_LEN) return;
+    portENTER_CRITICAL(&mux);
+    if (((cqH + 1) % CQ_N) == cqT) cqT = (cqT + 1) % CQ_N;  // llena: descarta el más viejo
+    memcpy(cmdQ[cqH], v.data(), v.size());
+    cmdQ[cqH][v.size()] = 0;
+    cqH = (cqH + 1) % CQ_N;
+    portEXIT_CRITICAL(&mux);  // se procesa en loop(), no en la tarea BLE
   }
 };
 
@@ -1560,7 +1597,7 @@ class ImgCallbacks : public NimBLECharacteristicCallbacks {
     uint32_t off;
     memcpy(&off, v.data(), 4);
     size_t len = v.size() - 4;
-    if (off + len > IMG_BYTES) { rxBad++; return; }
+    if (off > IMG_BYTES || len > IMG_BYTES - off) { rxBad++; return; }
     rxChunks++;
     rxBytes += len;
     memcpy((uint8_t*)imgBuf + off, v.data() + 4, len);
@@ -1621,20 +1658,17 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     linkAuthed = false;
     linkHandle = desc->conn_handle;
     linkAt = millis();
-    Serial.println("BLE: conectado (sin autenticar)");
   }
   void onDisconnect(NimBLEServer*) override {
     linkUp = false;
     linkAuthed = false;
     if (!pairingOpen) hidePasskey();
-    Serial.println("BLE: desconectado");
     NimBLEDevice::startAdvertising();
   }
   void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
     if (desc->sec_state.encrypted) {
       linkAuthed = true;
       if (pairingOpen && desc->sec_state.bonded) pairingDone = true;
-      Serial.println("BLE: autenticado");
     }
   }
 };
@@ -1685,6 +1719,11 @@ void setupBle() {
 
 void setup() {
   Serial.begin(115200);
+  // Tras despertar con KEY (ext0) los holds de deep sleep siguen activos y bloquean los GPIO.
+  gpio_deep_sleep_hold_dis();
+  gpio_hold_dis((gpio_num_t)PIN_BL);
+  gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
+  rtc_gpio_deinit(GPIO_NUM_14);
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
 
@@ -1698,7 +1737,7 @@ void setup() {
   if (imgBuf) memset(imgBuf, 0, IMG_BYTES);
 
   gifStage = (uint8_t*)malloc(GF_BYTES);
-  Serial.printf("LittleFS: %s\n", LittleFS.begin(true) ? "ok" : "FALLO");
+  LittleFS.begin(true);
 
   loadState();
   loadFx();
@@ -1724,6 +1763,7 @@ void loop() {
     else if (!b2Fired && millis() - b2At > 5000) { b2Fired = true; forgetAll(); }
   } else { b2At = 0; b2Fired = false; }
 
+  if (sleepReq) { sleepReq = false; goToSleep(); }
   if (pairReq) { pairReq = false; if (!pairingOpen) openPairing(60000); }
   if (forgetReq) { forgetReq = false; forgetAll(); }
   // Una conexión que no se autentica en 8 s se corta (fuera del emparejamiento).
@@ -1732,9 +1772,13 @@ void loop() {
     linkUp = false;
   }
 
-  if (hasPending) {
-    hasPending = false;
-    applyCommand(pendingJson);
+  while (cqT != cqH) {
+    static char cur[CQ_LEN];
+    portENTER_CRITICAL(&mux);
+    memcpy(cur, cmdQ[cqT], CQ_LEN);
+    cqT = (cqT + 1) % CQ_N;
+    portEXIT_CRITICAL(&mux);
+    applyCommand(cur);
     if (!noSave) saveState();
   }
   gifProcess();
@@ -1746,5 +1790,5 @@ void loop() {
   }
   animTick();
   gifTick();
-  delay(5);
+  delay(1);
 }

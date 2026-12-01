@@ -154,12 +154,7 @@ class _GamesTabState extends State<GamesTab>
           children: [
             Row(
               children: [
-                _Screen(
-                  game: g,
-                  t: 0,
-                  width: 52,
-                  height: 36,
-                ),
+                _Screen(game: g, t: 0, width: 52, height: 36),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -484,11 +479,7 @@ class _ScoreBoard extends StatelessWidget {
           ? Row(
               children: [
                 Expanded(
-                  child: _pongSide(
-                    'Vos',
-                    you,
-                    !over || won ? V.cyan : V.heart,
-                  ),
+                  child: _pongSide('Vos', you, !over || won ? V.cyan : V.heart),
                 ),
                 Container(width: 1, height: 42, color: V.border),
                 Expanded(
@@ -651,7 +642,11 @@ class _DPad extends StatelessWidget {
           Positioned(left: s + gap, top: 0, child: b(_Dir.up, 1)),
           Positioned(left: s + gap, top: (s + gap) * 2, child: b(_Dir.down, 2)),
           Positioned(left: 0, top: s + gap, child: b(_Dir.left, 3)),
-          Positioned(left: (s + gap) * 2, top: s + gap, child: b(_Dir.right, 4)),
+          Positioned(
+            left: (s + gap) * 2,
+            top: s + gap,
+            child: b(_Dir.right, 4),
+          ),
         ],
       ),
     );
@@ -717,9 +712,7 @@ class _PadButtonState extends State<_PadButton> {
     final bg = widget.primary
         ? (_down ? const Color(0xFFD5D9E4) : V.text)
         : (_down ? V.border : V.surface);
-    final border = widget.primary
-        ? bg
-        : (_down ? V.text : V.borderHi);
+    final border = widget.primary ? bg : (_down ? V.text : V.borderHi);
     return Listener(
       onPointerDown: (_) => _press(),
       onPointerUp: (_) => _release(),
@@ -892,7 +885,12 @@ class _ScenePainter extends CustomPainter {
 
 const _screen = Color(0xFF090812);
 
-void _pixels(Canvas canvas, Size size, List<String> rows, Map<String, Color> pal) {
+void _pixels(
+  Canvas canvas,
+  Size size,
+  List<String> rows,
+  Map<String, Color> pal,
+) {
   canvas.drawRect(Offset.zero & size, Paint()..color = _screen);
   if (rows.isEmpty || size.isEmpty) return;
   final gh = rows.length;

@@ -248,6 +248,17 @@ class HebillaBle extends ChangeNotifier {
     if (_want && !_looping) _reconnectLoop();
   }
 
+  /// Apaga la hebilla (sueño profundo). Para encenderla hay que apretar RST.
+  /// La app deja de reconectar sola: la placa no va a estar.
+  Future<void> sleepDevice() async {
+    final d = device;
+    _want = false;
+    await send({'c': 'sleep'});
+    await Future.delayed(const Duration(milliseconds: 300));
+    await d?.disconnect().catchError((_) {});
+    _reset();
+  }
+
   /// Abre 60 s de emparejamiento en la hebilla (muestra un código en pantalla).
   Future<bool> startPairing() => send({'c': 'pair'});
 

@@ -100,11 +100,7 @@ const _fxs = <_Fx>[
     'aurora',
     'Aurora boreal',
     'Cortinas verdes y violetas que ondulan lento.',
-    [
-      Color(0xFF28FF88),
-      Color(0xFFA03CFF),
-      Color(0xFF041228),
-    ],
+    [Color(0xFF28FF88), Color(0xFFA03CFF), Color(0xFF041228)],
   ),
   _Fx('pulse', 'Latido', 'Un corazón que pulsa con doble golpe, estilo ECG.', [
     Color(0xFF1A0008),
@@ -127,26 +123,17 @@ const _fxs = <_Fx>[
       Color(0xFF7928CA),
     ],
   ),
-  _Fx(
-    'worms',
-    'Gusanos',
-    'Líneas que se mueven dejando estela fluorescente.',
-    [
-      Color(0xFF050510),
-      Color(0xFF39FF14),
-      Color(0xFFFF00AA),
-      Color(0xFF00E5FF),
-    ],
-  ),
+  _Fx('worms', 'Gusanos', 'Líneas que se mueven dejando estela fluorescente.', [
+    Color(0xFF050510),
+    Color(0xFF39FF14),
+    Color(0xFFFF00AA),
+    Color(0xFF00E5FF),
+  ]),
   _Fx(
     'storm',
     'Tormenta',
     'Gotas cayendo y un flash de relámpago de vez en cuando.',
-    [
-      Color(0xFF060812),
-      Color(0xFF7890FF),
-      Color(0xFFE8F0FF),
-    ],
+    [Color(0xFF060812), Color(0xFF7890FF), Color(0xFFE8F0FF)],
   ),
   _Fx(
     'tide',
@@ -428,8 +415,7 @@ class _Dock extends StatelessWidget {
                 children: [
                   const Text('Color', style: label),
                   const Spacer(),
-                  if (fx.multicolor)
-                    Seg2('Multicolor', color == null, onMulti),
+                  if (fx.multicolor) Seg2('Multicolor', color == null, onMulti),
                 ],
               ),
               const SizedBox(height: 8),
@@ -536,11 +522,7 @@ class _FxCardState extends State<_FxCard> {
                     ),
                   ),
                   if (widget.selected)
-                    const Positioned(
-                      top: 8,
-                      right: 8,
-                      child: _LiveBadge(),
-                    ),
+                    const Positioned(top: 8, right: 8, child: _LiveBadge()),
                   Positioned(
                     left: 10,
                     right: 10,
@@ -675,16 +657,13 @@ class _FxPainter extends CustomPainter {
     final glow = colors.length > 1 ? colors[1] : colors.first;
     final radius = size.shortestSide * (0.28 + 0.7 * pulse);
     final paint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          glow,
-          glow.withValues(alpha: 0.45),
-          colors.first,
-        ],
-        stops: const [0, 0.42, 1],
-      ).createShader(
-        Rect.fromCircle(center: size.center(Offset.zero), radius: radius),
-      );
+      ..shader =
+          RadialGradient(
+            colors: [glow, glow.withValues(alpha: 0.45), colors.first],
+            stops: const [0, 0.42, 1],
+          ).createShader(
+            Rect.fromCircle(center: size.center(Offset.zero), radius: radius),
+          );
     canvas.drawRect(Offset.zero & size, paint);
   }
 
@@ -752,9 +731,11 @@ class _FxPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.7
-          ..color = Color.lerp(color, Colors.white, 0.25 + 0.35 * p)!.withValues(
-            alpha: 0.55 + 0.45 * p,
-          ),
+          ..color = Color.lerp(
+            color,
+            Colors.white,
+            0.25 + 0.35 * p,
+          )!.withValues(alpha: 0.55 + 0.45 * p),
       );
     }
     canvas.drawCircle(
@@ -783,7 +764,9 @@ class _FxPainter extends CustomPainter {
       if (p > 0.92) continue;
       final radius = 8 + p * size.shortestSide * 0.48;
       final fade = (1 - p) * (1 - p);
-      final color = i.isEven ? const Color(0xFF5AE6FF) : const Color(0xFFC084FC);
+      final color = i.isEven
+          ? const Color(0xFF5AE6FF)
+          : const Color(0xFFC084FC);
       canvas.drawCircle(
         center,
         radius,
@@ -820,12 +803,7 @@ class _FxPainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final wave = 0.5 + 0.5 * math.sin(t * math.pi * 4 + i * 0.85);
       final h = size.height * (0.18 + 0.74 * wave);
-      final rect = Rect.fromLTWH(
-        i * w + gap,
-        size.height - h,
-        w - gap * 2,
-        h,
-      );
+      final rect = Rect.fromLTWH(i * w + gap, size.height - h, w - gap * 2, h);
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(2)),
         Paint()
@@ -905,7 +883,11 @@ class _FxPainter extends CustomPainter {
         final fade = math.pow(1 - k / trail, 1.35).toDouble();
         final color = k == 0
             ? const Color(0xFFE9FFE8)
-            : Color.lerp(const Color(0xFF063318), const Color(0xFF39FF6A), fade)!;
+            : Color.lerp(
+                const Color(0xFF063318),
+                const Color(0xFF39FF6A),
+                fade,
+              )!;
         if (k == 0) {
           canvas.drawRect(
             Rect.fromLTWH(x - 1, y - 1, glyphW + 2, 7),
@@ -919,7 +901,8 @@ class _FxPainter extends CustomPainter {
             Rect.fromLTWH(x, y, glyphW, 5),
             const Radius.circular(0.6),
           ),
-          Paint()..color = color.withValues(alpha: k == 0 ? 1 : 0.35 + fade * 0.65),
+          Paint()
+            ..color = color.withValues(alpha: k == 0 ? 1 : 0.35 + fade * 0.65),
         );
       }
     }
@@ -939,18 +922,10 @@ class _FxPainter extends CustomPainter {
     for (var i = 0; i < 6; i++) {
       final x =
           size.width *
-          (0.18 +
-              0.64 *
-                  (0.5 +
-                      0.5 *
-                          math.sin(t * math.pi * 2 + i * 1.7)));
+          (0.18 + 0.64 * (0.5 + 0.5 * math.sin(t * math.pi * 2 + i * 1.7)));
       final y =
           size.height *
-          (0.2 +
-              0.6 *
-                  (0.5 +
-                      0.5 *
-                          math.sin(t * math.pi * 1.1 + i * 2.3 + 1)));
+          (0.2 + 0.6 * (0.5 + 0.5 * math.sin(t * math.pi * 1.1 + i * 2.3 + 1)));
       blobs.add(Offset(x, y));
     }
     for (var i = 0; i < blobs.length; i++) {
@@ -1036,8 +1011,10 @@ class _FxPainter extends CustomPainter {
               math.cos(4 * a));
       final p =
           center +
-          Offset(x * size.shortestSide * 0.022 * scale,
-              y * size.shortestSide * 0.022 * scale);
+          Offset(
+            x * size.shortestSide * 0.022 * scale,
+            y * size.shortestSide * 0.022 * scale,
+          );
       if (i == 0) {
         heart.moveTo(p.dx, p.dy);
       } else {
@@ -1053,11 +1030,12 @@ class _FxPainter extends CustomPainter {
     );
     canvas.drawPath(
       heart,
-      Paint()..color = Color.lerp(
-        const Color(0xFFFF1E3C),
-        Colors.white,
-        0.15 + 0.35 * beat,
-      )!,
+      Paint()
+        ..color = Color.lerp(
+          const Color(0xFFFF1E3C),
+          Colors.white,
+          0.15 + 0.35 * beat,
+        )!,
     );
   }
 
@@ -1086,10 +1064,7 @@ class _FxPainter extends CustomPainter {
         false,
       )
       ..close();
-    canvas.drawPath(
-      sweepPath,
-      Paint()..color = green.withValues(alpha: 0.28),
-    );
+    canvas.drawPath(sweepPath, Paint()..color = green.withValues(alpha: 0.28));
     canvas.drawLine(
       center,
       center + Offset(math.cos(sweep), math.sin(sweep)) * maxR,
@@ -1133,9 +1108,15 @@ class _FxPainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..shader = LinearGradient(
-            colors: [c, c.withValues(alpha: 0.15)],
-          ).createShader(Rect.fromLTWH(0, 0, size.shortestSide * 0.42, size.shortestSide * 0.2)),
+          ..shader = LinearGradient(colors: [c, c.withValues(alpha: 0.15)])
+              .createShader(
+                Rect.fromLTWH(
+                  0,
+                  0,
+                  size.shortestSide * 0.42,
+                  size.shortestSide * 0.2,
+                ),
+              ),
       );
       canvas.drawCircle(
         Offset(size.shortestSide * 0.22, size.shortestSide * 0.08),
@@ -1169,9 +1150,7 @@ class _FxPainter extends CustomPainter {
                     math.cos(u * math.pi + w));
         final y =
             size.height *
-            (0.5 +
-                0.38 *
-                    math.cos(u * math.pi * 2 * 0.9 + w * 0.8));
+            (0.5 + 0.38 * math.cos(u * math.pi * 2 * 0.9 + w * 0.8));
         final p = Offset(x, y);
         if (prev == null) {
           path.moveTo(p.dx, p.dy);
@@ -1228,8 +1207,7 @@ class _FxPainter extends CustomPainter {
         size.height * (0.35 + 0.3 * (0.5 + 0.5 * math.sin(t * math.pi * 2)));
     final path = Path()..moveTo(0, size.height);
     for (var x = 0; x <= size.width.toInt(); x += 3) {
-      final y =
-          level + math.sin(x * 0.08 + t * math.pi * 4) * 5;
+      final y = level + math.sin(x * 0.08 + t * math.pi * 4) * 5;
       path.lineTo(x.toDouble(), y);
     }
     path
