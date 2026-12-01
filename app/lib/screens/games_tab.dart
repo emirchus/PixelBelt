@@ -106,6 +106,10 @@ class _GamesTabState extends State<GamesTab> {
               style: OutlinedButton.styleFrom(
                 foregroundColor: V.text,
                 side: const BorderSide(color: V.borderHi),
+                textStyle: const TextStyle(
+                  fontFamily: 'Silkscreen',
+                  fontWeight: FontWeight.w700,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(6),
                 ),
@@ -214,6 +218,10 @@ class _GameCard extends StatelessWidget {
                 foregroundColor: V.bg,
                 disabledBackgroundColor: V.border,
                 disabledForegroundColor: V.dim,
+                textStyle: const TextStyle(
+                  fontFamily: 'Silkscreen',
+                  fontWeight: FontWeight.w700,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(6),
                 ),
@@ -235,31 +243,23 @@ class _DPad extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const s = 64.0, g = 6.0;
-    Widget b(IconData i, int k) =>
-        _PadButton(icon: i, size: s, onDown: () => onKey(k), repeat: true);
+    Widget b(_Dir dir, int k) => _PadButton(
+      arrow: dir,
+      size: s,
+      onDown: () => onKey(k),
+      repeat: true,
+    );
     return SizedBox(
       width: s * 3 + g * 2,
       height: s * 3 + g * 2,
       child: Stack(
         children: [
-          Positioned(left: s + g, top: 0, child: b(Icons.keyboard_arrow_up, 1)),
-          Positioned(
-            left: s + g,
-            top: (s + g) * 2,
-            child: b(Icons.keyboard_arrow_down, 2),
-          ),
+          Positioned(left: s + g, top: 0, child: b(_Dir.up, 1)),
+          Positioned(left: s + g, top: (s + g) * 2, child: b(_Dir.down, 2)),
           if (!onlyVertical)
-            Positioned(
-              left: 0,
-              top: s + g,
-              child: b(Icons.keyboard_arrow_left, 3),
-            ),
+            Positioned(left: 0, top: s + g, child: b(_Dir.left, 3)),
           if (!onlyVertical)
-            Positioned(
-              left: (s + g) * 2,
-              top: s + g,
-              child: b(Icons.keyboard_arrow_right, 4),
-            ),
+            Positioned(left: (s + g) * 2, top: s + g, child: b(_Dir.right, 4)),
         ],
       ),
     );
@@ -269,14 +269,14 @@ class _DPad extends StatelessWidget {
 /// Botón que reacciona al instante al tocar (sin esperar a soltar).
 class _PadButton extends StatefulWidget {
   const _PadButton({
-    this.icon,
+    this.arrow,
     this.label,
     required this.size,
     required this.onDown,
     this.repeat = false,
   });
   final bool repeat;
-  final IconData? icon;
+  final _Dir? arrow;
   final String? label;
   final double size;
   final VoidCallback onDown;
@@ -328,14 +328,66 @@ class _PadButtonState extends State<_PadButton> {
         border: Border.all(color: _down ? V.text : V.borderHi),
       ),
       alignment: Alignment.center,
-      child: widget.icon != null
-          ? Icon(widget.icon, size: 36, color: V.text)
+      child: widget.arrow != null
+          ? _PixelArrow(widget.arrow!)
           : Text(
               widget.label!,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                fontFamily: 'Silkscreen',
+                fontSize: 26,
+                fontWeight: FontWeight.w700,
+              ),
             ),
     ),
   );
+}
+
+enum _Dir { up, right, down, left }
+
+/// Flecha de 7×7. Se dibuja hacia arriba y se rota.
+class _PixelArrow extends StatelessWidget {
+  const _PixelArrow(this.dir);
+  final _Dir dir;
+
+  static const _rows = [
+    '...#...',
+    '..###..',
+    '.#####.',
+    '...#...',
+    '...#...',
+    '...#...',
+    '...#...',
+  ];
+
+  @override
+  Widget build(BuildContext context) => RotatedBox(
+    quarterTurns: dir.index,
+    child: CustomPaint(
+      size: const Size(28, 28),
+      painter: _PixelArrowPainter(_rows),
+    ),
+  );
+}
+
+class _PixelArrowPainter extends CustomPainter {
+  const _PixelArrowPainter(this.rows);
+  final List<String> rows;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = rows.length;
+    final px = size.width / n;
+    final p = Paint()..color = V.text;
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < rows[y].length; x++) {
+        if (rows[y][x] != '#') continue;
+        canvas.drawRect(Rect.fromLTWH(x * px, y * px, px, px), p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PixelArrowPainter oldDelegate) => false;
 }
 
 /// Zona grande para saltar (reacciona al tocar, sin esperar a soltar).
@@ -370,7 +422,8 @@ class _JumpPadState extends State<_JumpPad> {
       ),
       child: Text(
         widget.label,
-        style: TextStyle(
+        style: const TextStyle(
+          fontFamily: 'Silkscreen',
           fontSize: 22,
           fontWeight: FontWeight.w700,
           letterSpacing: 2,

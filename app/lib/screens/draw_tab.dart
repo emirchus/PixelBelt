@@ -336,31 +336,39 @@ class _DrawTabState extends State<DrawTab> {
                     ),
                     const SizedBox(width: 8),
                     Seg('Goma', _eraser, () => setState(() => _eraser = true)),
-                    const Spacer(),
-                    OutlineSmall(
-                      label: 'Deshacer',
-                      onTap: _strokes.isEmpty
-                          ? null
-                          : () {
-                              setState(() {
-                                _strokes.removeLast();
-                                _rev++;
-                              });
-                              if (_live) _replay();
-                            },
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlineSmall(
+                        label: 'Deshacer',
+                        onTap: _strokes.isEmpty
+                            ? null
+                            : () {
+                                setState(() {
+                                  _strokes.removeLast();
+                                  _rev++;
+                                });
+                                if (_live) _replay();
+                              },
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    OutlineSmall(
-                      label: 'Borrar',
-                      onTap: _strokes.isEmpty
-                          ? null
-                          : () {
-                              setState(() {
-                                _strokes.clear();
-                                _rev++;
-                              });
-                              if (_live) _replay();
-                            },
+                    Expanded(
+                      child: OutlineSmall(
+                        label: 'Borrar',
+                        onTap: _strokes.isEmpty
+                            ? null
+                            : () {
+                                setState(() {
+                                  _strokes.clear();
+                                  _rev++;
+                                });
+                                if (_live) _replay();
+                              },
+                      ),
                     ),
                   ],
                 ),
@@ -415,6 +423,7 @@ class OutlineSmall extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 34,
+    width: double.infinity,
     child: OutlinedButton(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(

@@ -87,13 +87,20 @@ ThemeData pixelTheme() {
         disabledBackgroundColor: V.border,
         disabledForegroundColor: V.dim,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(
+          fontFamily: 'Silkscreen',
+          fontWeight: FontWeight.w700,
+        ),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: V.text,
         side: const BorderSide(color: V.borderHi),
+        textStyle: const TextStyle(
+          fontFamily: 'Silkscreen',
+          fontWeight: FontWeight.w700,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
       ),
     ),
