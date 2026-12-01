@@ -196,7 +196,7 @@ class _TabBar extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
-                  color: sel ? V.text : Colors.transparent,
+                  color: sel ? V.cyan : Colors.transparent,
                   width: 1.5,
                 ),
               ),
@@ -207,7 +207,7 @@ class _TabBar extends StatelessWidget {
                   tabs[i],
                   style: TextStyle(
                     fontSize: 14,
-                    color: !on ? V.dim : (sel ? V.text : V.muted),
+                    color: !on ? V.dim : (sel ? V.cyan : V.muted),
                   ),
                 ),
                 if (!on) ...[

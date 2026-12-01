@@ -342,7 +342,7 @@ class HebillaBle extends ChangeNotifier {
       'c': 'fx',
       'n': name,
       's': speed,
-      if (hex != null) 'col': hex,
+      'col': ?hex,
       if (!save) 'p': 1,
     });
   }

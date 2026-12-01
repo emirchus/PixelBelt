@@ -24,7 +24,8 @@ void paintTextFrame(
   );
   if (text.trim().isEmpty) return;
   const pad = 8.0;
-  var fontSize = size * 8 * 1.25;
+  // Mismo criterio que el preview: Silkscreen Bold avanza 0.875 em.
+  var fontSize = size * 6 / 0.875;
   late TextPainter tp;
   while (true) {
     tp = TextPainter(
@@ -33,8 +34,9 @@ void paintTextFrame(
         style: TextStyle(
           color: fg,
           fontSize: fontSize,
-          height: 1.1,
-          fontWeight: FontWeight.w600,
+          height: 1.2,
+          fontFamily: 'Silkscreen',
+          fontWeight: FontWeight.w700,
         ),
       ),
       textAlign: TextAlign.center,

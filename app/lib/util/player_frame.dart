@@ -110,14 +110,13 @@ void paintPlayerFrame(
       canvas.restore();
     } else {
       canvas.drawRRect(rr, Paint()..color = const Color(0xFF1C1C1C));
-      final tp = TextPainter(
-        text: const TextSpan(
-          text: '♪',
-          style: TextStyle(color: Color(0xFF555555), fontSize: 64),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, artRect.center - Offset(tp.width / 2, tp.height / 2));
+      const note = Size(36, 32);
+      paintPixelNote(
+        canvas,
+        artRect.center - Offset(note.width / 2, note.height / 2),
+        const Color(0xFF555555),
+        px: 4,
+      );
     }
   }
 
@@ -141,7 +140,8 @@ void paintPlayerFrame(
             color: color,
             fontSize: fs,
             fontWeight: w,
-            height: 1.15,
+            height: 1.2,
+            fontFamily: 'Silkscreen',
           ),
         ),
         maxLines: lines,
@@ -213,16 +213,46 @@ void paintIdleFrame(Canvas canvas, PlayerStyle style) {
   );
   final tp = TextPainter(
     text: TextSpan(
-      text: '♪  Nada sonando',
+      text: 'Nada sonando',
       style: TextStyle(
         color: style.artist,
-        fontSize: 22,
-        fontWeight: FontWeight.w600,
+        fontSize: 16,
+        height: 1.2,
+        fontFamily: 'Silkscreen',
+        fontWeight: FontWeight.w700,
       ),
     ),
     textDirection: TextDirection.ltr,
   )..layout();
-  tp.paint(canvas, Offset((frameW - tp.width) / 2, (frameH - tp.height) / 2));
+  const note = Size(18, 16);
+  const gap = 10.0;
+  final total = note.width + gap + tp.width;
+  final x = (frameW - total) / 2;
+  final y = (frameH - tp.height) / 2;
+  paintPixelNote(
+    canvas,
+    Offset(x, y + (tp.height - note.height) / 2),
+    style.artist,
+  );
+  tp.paint(canvas, Offset(x + note.width + gap, y));
+}
+
+/// Corchea en pixeles. Silkscreen no incluye el glifo ♪.
+void paintPixelNote(Canvas canvas, Offset o, Color color, {double px = 2}) {
+  final p = Paint()..color = color;
+  void r(double x, double y, double w, double h) {
+    canvas.drawRect(
+      Rect.fromLTWH(o.dx + x * px, o.dy + y * px, w * px, h * px),
+      p,
+    );
+  }
+
+  r(5, 0, 1, 7);
+  r(0, 6, 6, 2);
+  r(1, 5, 4, 1);
+  r(6, 0, 2, 1);
+  r(7, 1, 2, 1);
+  r(8, 2, 1, 2);
 }
 
 /// Pinta lo que se le pase y lo convierte a RGB565 big-endian (108 800 bytes).

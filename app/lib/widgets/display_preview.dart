@@ -45,12 +45,12 @@ class DisplayPreview extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: fg,
-                    // Celda del firmware: 6x8 px por unidad de tamaño.
-                    // Menlo mide 0.602 em de ancho → fontSize = 6*size/0.602.
-                    fontSize: size * 6 / 0.602 * scale,
-                    height: 0.8,
-                    fontFamily: 'Menlo',
-                    fontWeight: FontWeight.w600,
+                    // Celda del firmware: 6 px de ancho por unidad de tamaño.
+                    // Silkscreen Bold avanza 0.875 em en las mayúsculas.
+                    fontSize: size * 6 / 0.875 * scale,
+                    height: 1.2,
+                    fontFamily: 'Silkscreen',
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               );

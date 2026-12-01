@@ -11,7 +11,7 @@ void main() {
       statusBarColor: Color(0x00000000),
       statusBarIconBrightness: Brightness.light,
       statusBarBrightness: Brightness.dark,
-      systemNavigationBarColor: Color(0xFF000000),
+      systemNavigationBarColor: Color(0xFF07060F),
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
@@ -25,7 +25,7 @@ class PixelBeltApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'PixelBelt',
     debugShowCheckedModeBanner: false,
-    theme: vercelTheme(),
+    theme: pixelTheme(),
     home: const BootScreen(),
   );
 }

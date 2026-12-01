@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import 'home_screen.dart';
 
-const _pink = Color(0xFFFF3D8A);
+const _pink = V.heart;
 
 /// Cubre el arranque con una animación corta. Un toque la salta.
 /// La home ya está debajo, así que el Bluetooth empieza mientras tanto.

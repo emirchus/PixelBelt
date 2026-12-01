@@ -179,8 +179,9 @@ class _MusicTabState extends State<MusicTab> {
           ? (barMin + (barH - barMin) * wave).round().clamp(barMin, barH)
           : barMin;
       final x = _style.barX0 + i * (barW + barGap);
-      if (barH - h > 0)
+      if (barH - h > 0) {
         rects.add((bg, x, barTop, barW, barH - h)); // limpia arriba
+      }
       rects.add((fg, x, barTop + barH - h, barW, h));
     }
     await ble.drawRects(rects);
@@ -277,21 +278,6 @@ class _MusicTabState extends State<MusicTab> {
               backgroundColor: V.border,
             ),
           ),
-        const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _Ctl(Icons.skip_previous, () => MediaBridge.control('prev')),
-            const SizedBox(width: 12),
-            _Ctl(
-              np?.playing == true ? Icons.pause : Icons.play_arrow,
-              () => MediaBridge.control('playpause'),
-              big: true,
-            ),
-            const SizedBox(width: 12),
-            _Ctl(Icons.skip_next, () => MediaBridge.control('next')),
-          ],
-        ),
         const SizedBox(height: 20),
         Row(
           children: [
@@ -427,28 +413,6 @@ class _Note extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: card(),
       child: Text(text, style: const TextStyle(color: V.muted, fontSize: 13)),
-    ),
-  );
-}
-
-class _Ctl extends StatelessWidget {
-  const _Ctl(this.icon, this.onTap, {this.big = false});
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool big;
-
-  @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    customBorder: const CircleBorder(),
-    child: Container(
-      width: big ? 64 : 48,
-      height: big ? 64 : 48,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: V.borderHi),
-      ),
-      child: Icon(icon, size: big ? 32 : 24, color: V.text),
     ),
   );
 }
