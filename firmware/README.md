@@ -1,0 +1,39 @@
+# Firmware
+
+Firmware de la hebilla para una **LilyGo T-Display-S3** (ESP32-S3, ST7789 170×320 por bus paralelo de 8 bits). Se anuncia por BLE como `Hebilla`, recibe comandos de la app y dibuja en la pantalla. El contrato está en [PROTOCOL.md](../PROTOCOL.md).
+
+Al encender restaura lo último mostrado: texto, color y brillo en NVS; imagen en `/img.bin` y GIF en `/anim.bin` (LittleFS). Los juegos y el dibujo en vivo no se guardan.
+
+## Requisitos
+
+- [PlatformIO](https://platformio.org/) (CLI `pio` o la extensión)
+- Cable USB-C a la placa
+
+El entorno `t-display-s3` en `platformio.ini` ya fija la plataforma (`espressif32@6.5.0`), el pinout de TFT_eSPI, LittleFS y la partición de 16 MB. Librerías: TFT_eSPI, NimBLE-Arduino y ArduinoJson. El puerto serie es USB CDC (`115200`).
+
+## Compilar y flashear
+
+```bash
+pio run -t upload
+pio device monitor
+```
+
+`pio run` solo compila. La primera vez PlatformIO descarga la plataforma y las librerías.
+
+## Botones
+
+| Botón | GPIO | Acción |
+|---|---|---|
+| BOOT | 0 | 2 s abre la ventana de emparejamiento (60 s). La pantalla muestra `EMPAREJAR` y el código de 6 dígitos. |
+| KEY | 14 | 5 s olvida todos los celulares emparejados y abre una ventana de 180 s. |
+
+Si no hay ningún celular emparejado, la ventana se abre sola al arrancar (180 s). Fuera de esa ventana el código es aleatorio y no se muestra. Un celular sin emparejar puede conectarse, pero a los 8 s la placa lo desconecta: todas las characteristics exigen bonding (LE Secure Connections).
+
+También se puede abrir el emparejamiento con `{"c":"pair"}` y olvidar celulares con `{"c":"forget"}`, desde un celular ya emparejado.
+
+## Qué corre en la placa
+
+- Texto, color liso, brillo y efectos (`rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`).
+- Imagen de 320×170 RGB565 y GIFs de hasta 60 cuadros de 160×85, dibujados al doble.
+- Juegos: snake, pong, dino y flappy. El celular solo manda teclas.
+- Dibujo en vivo y el marco del reproductor que arma la app.
