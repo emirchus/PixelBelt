@@ -1,0 +1,1511 @@
+// Hebilla — firmware para LilyGo T-Display-S3. Protocolo: ../PROTOCOL.md
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <NimBLEDevice.h>
+#include <Preferences.h>
+#include <LittleFS.h>
+#include <TFT_eSPI.h>
+
+#define PIN_POWER_ON 15  // habilita el display/periféricos con batería
+#define PIN_BL 38
+
+static const char* SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* CMD_UUID     = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* STATE_UUID   = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* IMG_UUID     = "6e400004-b5a3-f393-e0a9-e50e24dcca9e";
+
+static const char* INPUT_UUID   = "6e400006-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* DRAW_UUID    = "6e400007-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* GIF_UUID     = "6e400005-b5a3-f393-e0a9-e50e24dcca9e";
+
+// Animaciones: cuadros de 160x85 RGB565 (big-endian) que se dibujan al doble.
+#define GF_W 160
+#define GF_H 85
+#define GF_BYTES (GF_W * GF_H * 2)
+#define GIF_MAX 60
+uint8_t* gifStage = nullptr;               // un cuadro en RAM
+volatile bool gBeginFlag = false, gPlayFlag = false;
+volatile int gFrameEnd = -1;
+uint16_t gCount = 0, gDelays[GIF_MAX];
+File gWrite;
+bool gWriting = false;
+File pFile;
+uint16_t pCount = 0, pDelays[GIF_MAX], pIdx = 0;
+uint32_t pNext = 0;
+
+#define IMG_W 320
+#define IMG_H 170
+#define IMG_BYTES (IMG_W * IMG_H * 2)
+uint16_t* imgBuf = nullptr;
+volatile uint32_t rxChunks = 0, rxBytes = 0, rxBad = 0;
+
+TFT_eSPI tft;
+NimBLECharacteristic* stateChar = nullptr;
+
+enum Mode { MODE_TEXT, MODE_COLOR, MODE_ANIM, MODE_IMAGE, MODE_GIF, MODE_GAME };
+
+struct State {
+  Mode mode = MODE_TEXT;
+  String text = "Hebilla";
+  uint16_t fg = TFT_WHITE;
+  uint16_t bg = TFT_BLACK;
+  uint8_t size = 3;
+  uint8_t speed = 5;
+  uint8_t bright = 200;
+};
+
+State st;
+volatile bool dirty = true;
+bool noSave = false;  // comandos de vista previa (p.ej. arrastrar el brillo) no escriben a flash
+portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+String pendingJson;
+volatile bool hasPending = false;
+
+// ---------- utilidades ----------
+
+uint16_t parseColor(const char* hex, uint16_t fallback) {
+  if (!hex || hex[0] != '#' || strlen(hex) != 7) return fallback;
+  uint32_t v = strtoul(hex + 1, nullptr, 16);
+  return tft.color565((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+
+// La fuente GLCD es solo ASCII: pasamos acentos/ñ a su letra base.
+String toAscii(const String& in) {
+  String out;
+  for (size_t i = 0; i < in.length(); i++) {
+    uint8_t c = in[i];
+    if (c < 0x80) { out += (char)c; continue; }
+    if (c == 0xC3 && i + 1 < in.length()) {
+      uint8_t d = in[++i];
+      const char* from = "\xA1\xA9\xAD\xB3\xBA\xB1\xBC\x81\x89\x8D\x93\x9A\x91\x9C";
+      const char* to   = "aeiouenAEIOUNU";
+      // from: á é í ó ú ñ ü Á É Í Ó Ú Ñ Ü
+      const char* p = strchr(from, d);
+      out += p ? to[p - from] : '?';
+    } else {
+      // saltar el resto de la secuencia UTF-8
+      while (i + 1 < in.length() && (((uint8_t)in[i + 1]) & 0xC0) == 0x80) i++;
+      out += '?';
+    }
+  }
+  return out;
+}
+
+void setBrightness(uint8_t v) { ledcWrite(0, v); }
+
+// ---------- dibujo ----------
+
+void drawWrapped(const String& s, uint16_t fg, uint16_t bg, uint8_t size) {
+  const int W = tft.width(), H = tft.height();
+  const int cw = 6 * size, ch = 8 * size;
+  const int cols = max(1, W / cw);
+
+  // partir en líneas por palabras
+  String lines[12];
+  int n = 0;
+  String cur, word;
+  auto flushWord = [&]() {
+    if (word.length() == 0) return;
+    while ((int)word.length() > cols) {  // palabra más larga que la línea
+      if (cur.length()) { if (n < 12) lines[n++] = cur; cur = ""; }
+      if (n < 12) lines[n++] = word.substring(0, cols);
+      word = word.substring(cols);
+    }
+    if (cur.length() == 0) cur = word;
+    else if ((int)(cur.length() + 1 + word.length()) <= cols) cur += " " + word;
+    else { if (n < 12) lines[n++] = cur; cur = word; }
+    word = "";
+  };
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == ' ') flushWord();
+    else if (c == '\n') { flushWord(); if (n < 12) lines[n++] = cur; cur = ""; }
+    else word += c;
+  }
+  flushWord();
+  if (cur.length() && n < 12) lines[n++] = cur;
+
+  tft.setTextSize(size);
+  tft.setTextColor(fg);
+  tft.setTextDatum(TL_DATUM);
+  int y = (H - n * ch) / 2;
+  for (int i = 0; i < n; i++) {
+    int x = (W - (int)lines[i].length() * cw) / 2;
+    tft.drawString(lines[i], x, y);
+    y += ch;
+  }
+}
+
+void render() {
+  State s;
+  portENTER_CRITICAL(&mux);
+  s = st;
+  dirty = false;
+  portEXIT_CRITICAL(&mux);
+
+  setBrightness(s.bright);
+  if (s.mode == MODE_GIF || s.mode == MODE_GAME) return;  // lo dibujan gifTick()/gameTick()
+  if (s.mode == MODE_IMAGE && imgBuf) {
+    tft.pushImage(0, 0, IMG_W, IMG_H, imgBuf);  // sin setSwapBytes: la app manda RGB565 big-endian
+    return;
+  }
+  tft.fillScreen(s.bg);
+  if (s.mode == MODE_TEXT) drawWrapped(toAscii(s.text), s.fg, s.bg, s.size);
+}
+
+void animTick() {
+  static uint32_t last = 0;
+  static uint16_t hue = 0;
+  State s;
+  portENTER_CRITICAL(&mux);
+  s = st;
+  portEXIT_CRITICAL(&mux);
+  if (s.mode != MODE_ANIM) return;
+  uint32_t period = map(constrain(s.speed, 1, 10), 1, 10, 120, 15);
+  if (millis() - last < period) return;
+  last = millis();
+  hue = (hue + 4) % 360;
+  // HSV (s=1,v=1) -> RGB
+  float h = hue / 60.0f;
+  int i = (int)h;
+  float f = h - i;
+  uint8_t q = 255 * (1 - f), t = 255 * f;
+  uint8_t r, g, b;
+  switch (i % 6) {
+    case 0: r = 255; g = t; b = 0; break;
+    case 1: r = q; g = 255; b = 0; break;
+    case 2: r = 0; g = 255; b = t; break;
+    case 3: r = 0; g = q; b = 255; break;
+    case 4: r = t; g = 0; b = 255; break;
+    default: r = 255; g = 0; b = q; break;
+  }
+  uint16_t bg = tft.color565(r, g, b);
+  tft.fillScreen(bg);
+  drawWrapped(toAscii(s.text), s.fg, bg, s.size);
+}
+
+// ---------- persistencia (autoarranque) ----------
+
+Preferences prefs;
+volatile bool saveImgFlag = false;
+
+void saveState() {
+  State s;
+  portENTER_CRITICAL(&mux);
+  s = st;
+  portEXIT_CRITICAL(&mux);
+  if (s.mode == MODE_GAME) return;  // los juegos no se persisten
+  prefs.begin("hebilla", false);
+  prefs.putBool("fx", false);  // cualquier otro modo reemplaza al efecto
+  prefs.putUChar("mode", (uint8_t)s.mode);
+  prefs.putString("text", s.text);
+  prefs.putUShort("fg", s.fg);
+  prefs.putUShort("bg", s.bg);
+  prefs.putUChar("size", s.size);
+  prefs.putUChar("speed", s.speed);
+  prefs.putUChar("bright", s.bright);
+  prefs.end();
+}
+
+void saveImage() {
+  File f = LittleFS.open("/img.bin", "w");
+  if (!f) return;
+  f.write((uint8_t*)imgBuf, IMG_BYTES);
+  f.close();
+}
+
+bool gifStart();  // definida más abajo
+
+// Restaura lo último que se estaba mostrando antes de apagar.
+void loadState() {
+  prefs.begin("hebilla", true);
+  if (!prefs.isKey("mode")) { prefs.end(); return; }
+  State s;
+  s.mode = (Mode)prefs.getUChar("mode", MODE_TEXT);
+  s.text = prefs.getString("text", "Hebilla");
+  s.fg = prefs.getUShort("fg", TFT_WHITE);
+  s.bg = prefs.getUShort("bg", TFT_BLACK);
+  s.size = prefs.getUChar("size", 3);
+  s.speed = prefs.getUChar("speed", 5);
+  s.bright = prefs.getUChar("bright", 200);
+  prefs.end();
+
+  if (s.mode == MODE_IMAGE) {
+    File f = LittleFS.open("/img.bin", "r");
+    if (imgBuf && f && f.size() == IMG_BYTES &&
+        f.read((uint8_t*)imgBuf, IMG_BYTES) == IMG_BYTES) {
+      // ok
+    } else {
+      s.mode = MODE_TEXT;
+    }
+    if (f) f.close();
+  }
+  st = s;
+  if (s.mode == MODE_GIF && !gifStart()) st.mode = MODE_TEXT;
+}
+
+// ---------- animaciones ----------
+
+void ack(const String& msg) {
+  if (!stateChar) return;
+  stateChar->setValue((const uint8_t*)msg.c_str(), msg.length());
+  stateChar->notify();
+  Serial.printf("ack '%s' subs=%u\n", msg.c_str(), stateChar->getSubscribedCount());
+}
+
+void gifStop() {
+  if (pFile) pFile.close();
+}
+
+bool gifStart() {
+  gifStop();
+  pFile = LittleFS.open("/anim.bin", "r");
+  if (!pFile) return false;
+  pFile.read((uint8_t*)&pCount, 2);
+  if (pCount == 0 || pCount > GIF_MAX) { pFile.close(); return false; }
+  pFile.read((uint8_t*)pDelays, pCount * 2);
+  pIdx = 0;
+  pNext = 0;
+  portENTER_CRITICAL(&mux);
+  st.mode = MODE_GIF;
+  portEXIT_CRITICAL(&mux);
+  return true;
+}
+
+void gifTick() {
+  if (st.mode != MODE_GIF) { gifStop(); return; }
+  if (!pFile || millis() < pNext) return;
+  uint32_t hdr = 2 + 2 * pCount;
+  pFile.seek(hdr + (uint32_t)pIdx * GF_BYTES);
+  if (pFile.read(gifStage, GF_BYTES) != GF_BYTES) return;
+  static uint16_t line[GF_W * 2];
+  const uint16_t* src = (const uint16_t*)gifStage;
+  for (int y = 0; y < GF_H; y++) {
+    for (int x = 0; x < GF_W; x++) line[2 * x] = line[2 * x + 1] = src[y * GF_W + x];
+    tft.pushImage(0, 2 * y, GF_W * 2, 1, line);
+    tft.pushImage(0, 2 * y + 1, GF_W * 2, 1, line);
+  }
+  pNext = millis() + constrain((int)pDelays[pIdx], 20, 5000);
+  pIdx = (pIdx + 1) % pCount;
+}
+
+// Se ejecuta en loop(): escribir a flash no debe bloquear la tarea BLE.
+void gifProcess() {
+  if (gBeginFlag) {
+    gBeginFlag = false;
+    gifStop();
+    if (gWriting) gWrite.close();
+    LittleFS.remove("/anim.tmp");
+    LittleFS.remove("/anim.bin");
+    Serial.printf("gif begin: n=%u fs_total=%u used=%u\n", gCount, LittleFS.totalBytes(), LittleFS.usedBytes());
+    gWrite = LittleFS.open("/anim.tmp", "w");
+    gWriting = (bool)gWrite;
+    if (gWriting) {
+      gWrite.write((uint8_t*)&gCount, 2);
+      gWrite.write((uint8_t*)gDelays, gCount * 2);
+      ack("begin");
+    } else {
+      Serial.println("gif begin: no se pudo abrir /anim.tmp");
+      ack("err");
+    }
+  }
+  if (gFrameEnd >= 0) {
+    int i = gFrameEnd;
+    gFrameEnd = -1;
+    if (gWriting && gWrite.write(gifStage, GF_BYTES) == GF_BYTES) ack("f" + String(i));
+    else { Serial.printf("gif frame %d: error de escritura\n", i); ack("err"); }
+  }
+  if (gPlayFlag) {
+    gPlayFlag = false;
+    if (gWriting) {
+      gWrite.close();
+      gWriting = false;
+      LittleFS.remove("/anim.bin");
+      LittleFS.rename("/anim.tmp", "/anim.bin");
+    }
+    bool started = gifStart();
+    if (started) saveState();
+    ack(started ? "ok" : "err");
+  }
+}
+
+// ---------- juegos ----------
+// El juego corre en la placa; el celu solo manda teclas (1 byte) por INPUT.
+
+enum Key { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_A, K_B };
+volatile uint8_t keyBuf[16];
+volatile uint8_t kHead = 0, kTail = 0;
+void pushKey(uint8_t k) {
+  uint8_t n = (kHead + 1) & 15;
+  if (n != kTail) { keyBuf[kHead] = k; kHead = n; }
+}
+int popKey() {
+  if (kTail == kHead) return 0;
+  uint8_t k = keyBuf[kTail];
+  kTail = (kTail + 1) & 15;
+  return k;
+}
+
+volatile bool imgBlit = false;  // dibuja imgBuf sin cambiar de modo
+volatile int gameReq = 0;  // 1 snake, 2 pong, 3 dino, 4 flappy, 5 dibujo en vivo, 6 emparejar, 7 reproductor, 8 efectos, -1 salir
+int gameId = 0;
+State prevSt;              // lo que se mostraba antes de jugar
+
+#define SN_W 32
+#define SN_H 17
+#define SN_C 10
+struct Pt { uint8_t x, y; };
+Pt snBody[SN_W * SN_H];
+int snHead = 0, snTail = 0;
+uint8_t snOcc[SN_H][SN_W];
+int snDx = 1, snDy = 0, snScore = 0;
+int snNdx = 1, snNdy = 0;  // dirección pedida, se aplica en el próximo paso
+Pt snFood;
+bool snAlive = false;
+uint32_t snNext = 0;
+
+uint16_t cBody() { return tft.color565(40, 170, 90); }
+uint16_t cHead() { return tft.color565(120, 255, 170); }
+uint16_t cFood() { return tft.color565(255, 77, 77); }
+
+void snCell(int x, int y, uint16_t c) {
+  tft.fillRect(x * SN_C + 1, y * SN_C + 1, SN_C - 2, SN_C - 2, c);
+}
+
+void snPlaceFood() {
+  do {
+    snFood.x = random(SN_W);
+    snFood.y = random(SN_H);
+  } while (snOcc[snFood.y][snFood.x]);
+  snCell(snFood.x, snFood.y, cFood());
+}
+
+void snReset() {
+  tft.fillScreen(TFT_BLACK);
+  memset(snOcc, 0, sizeof(snOcc));
+  snDx = 1; snDy = 0; snNdx = 1; snNdy = 0; snScore = 0; snAlive = true;
+  snTail = 0; snHead = 2;
+  for (int i = 0; i < 3; i++) {
+    snBody[i] = {(uint8_t)(10 + i), 8};
+    snOcc[8][10 + i] = 1;
+    snCell(10 + i, 8, i == 2 ? cHead() : cBody());
+  }
+  snPlaceFood();
+  snNext = millis() + 400;
+  ack("s0");
+}
+
+void snDie() {
+  snAlive = false;
+  tft.fillRect(40, 48, 240, 74, TFT_BLACK);
+  tft.drawRect(40, 48, 240, 74, TFT_WHITE);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.setTextSize(3);
+  tft.drawString("GAME OVER", 160, 74);
+  tft.setTextSize(2);
+  tft.drawString("Puntos " + String(snScore), 160, 104);
+  ack("o" + String(snScore));
+}
+
+void snTick() {
+  int k;
+  while ((k = popKey())) {
+    if (!snAlive) { if (k == K_A) snReset(); continue; }
+    if (k == K_UP && snDy == 0) { snNdx = 0; snNdy = -1; }
+    else if (k == K_DOWN && snDy == 0) { snNdx = 0; snNdy = 1; }
+    else if (k == K_LEFT && snDx == 0) { snNdx = -1; snNdy = 0; }
+    else if (k == K_RIGHT && snDx == 0) { snNdx = 1; snNdy = 0; }
+  }
+  if (!snAlive || millis() < snNext) return;
+  snDx = snNdx; snDy = snNdy;
+
+  const int N = SN_W * SN_H;
+  Pt h = snBody[snHead];
+  int nx = (h.x + snDx + SN_W) % SN_W;   // los bordes dan la vuelta
+  int ny = (h.y + snDy + SN_H) % SN_H;
+  bool eat = (nx == snFood.x && ny == snFood.y);
+
+  if (!eat) {  // avanza la cola
+    Pt t = snBody[snTail];
+    snOcc[t.y][t.x] = 0;
+    snCell(t.x, t.y, TFT_BLACK);
+    snTail = (snTail + 1) % N;
+  }
+  if (snOcc[ny][nx]) { snDie(); return; }
+
+  snCell(h.x, h.y, cBody());
+  snHead = (snHead + 1) % N;
+  snBody[snHead] = {(uint8_t)nx, (uint8_t)ny};
+  snOcc[ny][nx] = 1;
+  snCell(nx, ny, cHead());
+
+  if (eat) {
+    snScore++;
+    ack("s" + String(snScore));
+    snPlaceFood();
+  }
+  snNext = millis() + max(60, 130 - snScore * 3);
+}
+
+// ---- Pong: vos (izquierda, teclas ↑/↓) contra la máquina ----
+#define PG_W 320
+#define PG_H 170
+#define PG_PW 6
+#define PG_PH 36
+#define PG_B 6
+#define PG_WIN 7
+const int PG_PX = 8, PG_AX = PG_W - 8 - PG_PW;
+int pgPy, pgAy, pgPs, pgAs;
+int pgOldPy, pgOldAy, pgOldBx, pgOldBy;
+float pgBx, pgBy, pgVx, pgVy;
+bool pgAlive = false;
+uint32_t pgNext = 0, pgServeAt = 0;
+
+void gameOverlay(const char* title, const String& sub) {
+  tft.fillRect(40, 48, 240, 74, TFT_BLACK);
+  tft.drawRect(40, 48, 240, 74, TFT_WHITE);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.setTextSize(3);
+  tft.drawString(title, 160, 74);
+  tft.setTextSize(2);
+  tft.drawString(sub, 160, 104);
+}
+
+void pgDrawScore() {
+  tft.fillRect(110, 4, 100, 20, TFT_BLACK);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(tft.color565(150, 150, 150));
+  tft.setTextSize(2);
+  tft.drawString(String(pgPs) + "   " + String(pgAs), 160, 6);
+}
+
+void pgCenterLine() {
+  uint16_t c = tft.color565(60, 60, 60);
+  for (int y = 0; y < PG_H; y += 12) tft.fillRect(159, y, 2, 6, c);
+}
+
+void pgServe(int dir) {
+  pgBx = PG_W / 2 - PG_B / 2;
+  pgBy = PG_H / 2 - PG_B / 2;
+  pgVx = 3.0f * dir;
+  pgVy = random(-20, 21) / 10.0f;
+  pgServeAt = millis() + 700;
+}
+
+void pgReset() {
+  tft.fillScreen(TFT_BLACK);
+  pgPy = pgAy = pgOldPy = pgOldAy = (PG_H - PG_PH) / 2;
+  pgPs = pgAs = 0;
+  pgAlive = true;
+  pgCenterLine();
+  pgDrawScore();
+  pgServe(1);
+  pgOldBx = (int)pgBx;
+  pgOldBy = (int)pgBy;
+  tft.fillRect(PG_PX, pgPy, PG_PW, PG_PH, TFT_WHITE);
+  tft.fillRect(PG_AX, pgAy, PG_PW, PG_PH, TFT_WHITE);
+  pgNext = millis() + 16;
+  ack("s0:0");
+}
+
+void pgPoint(bool player) {
+  if (player) pgPs++; else pgAs++;
+  pgDrawScore();
+  String sc = String(pgPs) + ":" + String(pgAs);
+  if (pgPs >= PG_WIN || pgAs >= PG_WIN) {
+    pgAlive = false;
+    gameOverlay(pgPs >= PG_WIN ? "GANASTE" : "PERDISTE", sc);
+    ack("o" + sc);
+    return;
+  }
+  ack("s" + sc);
+  pgServe(player ? 1 : -1);
+}
+
+void pgTick() {
+  int k;
+  while ((k = popKey())) {
+    if (!pgAlive) { if (k == K_A) pgReset(); continue; }
+    if (k == K_UP) pgPy = max(0, pgPy - 7);
+    else if (k == K_DOWN) pgPy = min(PG_H - PG_PH, pgPy + 7);
+  }
+  if (!pgAlive || millis() < pgNext) return;
+  pgNext = millis() + 16;
+
+  // borrar lo anterior
+  tft.fillRect(pgOldBx, pgOldBy, PG_B, PG_B, TFT_BLACK);
+  if (pgPy != pgOldPy) tft.fillRect(PG_PX, pgOldPy, PG_PW, PG_PH, TFT_BLACK);
+
+  if (millis() >= pgServeAt) {
+    // la máquina sigue la pelota (más lenta que la pelota para poder ganarle)
+    int target = pgVx > 0 ? (int)(pgBy + PG_B / 2 - PG_PH / 2) : (PG_H - PG_PH) / 2;
+    if (pgAy < target - 2) pgAy = min(pgAy + 2, PG_H - PG_PH);
+    else if (pgAy > target + 2) pgAy = max(pgAy - 2, 0);
+
+    pgBx += pgVx;
+    pgBy += pgVy;
+    if (pgBy < 0) { pgBy = 0; pgVy = -pgVy; }
+    if (pgBy + PG_B > PG_H) { pgBy = PG_H - PG_B; pgVy = -pgVy; }
+
+    // paleta del jugador
+    if (pgVx < 0 && pgBx <= PG_PX + PG_PW && pgBx + PG_B >= PG_PX &&
+        pgBy + PG_B >= pgPy && pgBy <= pgPy + PG_PH) {
+      pgBx = PG_PX + PG_PW;
+      pgVx = min(-pgVx * 1.06f, 7.0f);
+      pgVy = ((pgBy + PG_B / 2) - (pgPy + PG_PH / 2)) / (PG_PH / 2.0f) * 4.0f;
+    }
+    // paleta de la máquina
+    if (pgVx > 0 && pgBx + PG_B >= PG_AX && pgBx <= PG_AX + PG_PW &&
+        pgBy + PG_B >= pgAy && pgBy <= pgAy + PG_PH) {
+      pgBx = PG_AX - PG_B;
+      pgVx = -min(pgVx * 1.06f, 7.0f);
+      pgVy = ((pgBy + PG_B / 2) - (pgAy + PG_PH / 2)) / (PG_PH / 2.0f) * 4.0f;
+    }
+    if (pgBx + PG_B < 0) { pgPoint(false); if (!pgAlive) return; }
+    else if (pgBx > PG_W) { pgPoint(true); if (!pgAlive) return; }
+  }
+
+  // la máquina se mueve dentro del tick: se borra su posición vieja recién ahora
+  if (pgAy != pgOldAy) tft.fillRect(PG_AX, pgOldAy, PG_PW, PG_PH, TFT_BLACK);
+  pgOldPy = pgPy; pgOldAy = pgAy;
+  pgOldBx = (int)pgBx; pgOldBy = (int)pgBy;
+  tft.fillRect(PG_PX, pgPy, PG_PW, PG_PH, TFT_WHITE);
+  tft.fillRect(PG_AX, pgAy, PG_PW, PG_PH, TFT_WHITE);
+  tft.fillRect(pgOldBx, pgOldBy, PG_B, PG_B, TFT_WHITE);
+  if (abs(pgOldBx - 160) < 14) pgCenterLine();
+}
+
+// ---- Dino: saltá los cactus (A o ↑ salta, ↓ cae más rápido) ----
+#define DN_GROUND 140     // y del suelo
+#define DN_X 30
+#define DN_W 22
+#define DN_H 24
+struct Cactus { float x; uint8_t type; bool on; };
+struct CactusDef { uint8_t w, h; };
+const CactusDef DN_TYPES[3] = {{12, 24}, {12, 34}, {28, 24}};
+Cactus dnObs[3];
+float dnY, dnVy, dnSpeed;
+int dnOldY, dnOldLeg, dnScore, dnShown, dnLastAck;
+uint32_t dnTicks, dnNext;
+bool dnAlive = false;
+float dnPebble[8];
+
+void dnDrawDino(int y, int leg, uint16_t c, bool dead) {
+  uint16_t bg = TFT_BLACK;
+  tft.fillRect(DN_X + 4, y + 8, 12, 10, c);   // cuerpo
+  tft.fillRect(DN_X + 10, y, 12, 10, c);      // cabeza
+  tft.fillRect(DN_X + 15, y + 9, 7, 3, c);    // mandíbula
+  tft.fillRect(DN_X, y + 10, 5, 4, c);        // cola
+  tft.fillRect(DN_X + 2, y + 12, 3, 3, c);
+  tft.fillRect(DN_X + 17, y + 2, 3, 3, dead ? c : bg);  // ojo
+  tft.fillRect(DN_X + 18, y + 3, 1, 1, dead ? bg : c);
+  tft.fillRect(DN_X + 16, y + 12, 4, 2, c);   // bracito
+  // patas: alternan para simular que corre
+  tft.fillRect(DN_X + 5, y + 18, 3, leg ? 6 : 3, c);
+  tft.fillRect(DN_X + 12, y + 18, 3, leg ? 3 : 6, c);
+}
+
+void dnDrawCactus(float fx, uint8_t type, uint16_t c) {
+  int x = (int)fx;
+  const CactusDef d = DN_TYPES[type];
+  int n = (type == 2) ? 2 : 1;
+  for (int i = 0; i < n; i++) {
+    int cx = x + i * 16;
+    int top = DN_GROUND - d.h;
+    tft.fillRect(cx + 3, top, 6, d.h, c);                   // tronco
+    tft.fillRect(cx, top + 8, 3, 8, c);                      // brazo izq
+    tft.fillRect(cx, top + 13, 4, 3, c);
+    tft.fillRect(cx + 9, top + 11, 3, 7, c);                 // brazo der
+    tft.fillRect(cx + 8, top + 15, 4, 3, c);
+  }
+}
+
+void dnDrawScore() {
+  tft.fillRect(230, 6, 84, 18, TFT_BLACK);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(tft.color565(150, 150, 150));
+  tft.setTextSize(2);
+  char b[12];
+  snprintf(b, sizeof(b), "%05d", dnScore);
+  tft.drawString(b, 314, 6);
+}
+
+void dnReset() {
+  tft.fillScreen(TFT_BLACK);
+  tft.fillRect(0, DN_GROUND + 1, PG_W, 1, tft.color565(120, 120, 120));
+  for (int i = 0; i < 3; i++) dnObs[i].on = false;
+  for (int i = 0; i < 8; i++) dnPebble[i] = random(0, 320);
+  dnY = DN_GROUND - DN_H;
+  dnVy = 0;
+  dnSpeed = 3.5f;
+  dnScore = dnShown = dnLastAck = 0;
+  dnTicks = 0;
+  dnAlive = true;
+  dnOldY = (int)dnY;
+  dnOldLeg = 0;
+  dnDrawScore();
+  dnDrawDino((int)dnY, 0, TFT_WHITE, false);
+  dnNext = millis() + 300;
+  ack("s0");
+}
+
+void dnTick() {
+  const int ground = DN_GROUND - DN_H;
+  int k;
+  while ((k = popKey())) {
+    if (!dnAlive) { if (k == K_A || k == K_UP) dnReset(); continue; }
+    if ((k == K_A || k == K_UP) && dnY >= ground) dnVy = -8.5f;     // salto
+    else if (k == K_DOWN && dnY < ground) dnVy = max(dnVy, 6.0f);   // caída rápida
+  }
+  if (!dnAlive || millis() < dnNext) return;
+  dnNext = millis() + 16;
+  dnTicks++;
+
+  dnScore = dnTicks / 6;
+  dnSpeed = min(8.0f, 3.5f + dnScore * 0.009f);
+
+  // dino
+  dnVy += 0.5f;
+  dnY += dnVy;
+  if (dnY >= ground) { dnY = ground; dnVy = 0; }
+  int leg = (dnY >= ground) ? ((dnTicks / 6) & 1) : 0;
+  if ((int)dnY != dnOldY || leg != dnOldLeg) {
+    tft.fillRect(DN_X - 1, dnOldY - 1, DN_W + 2, DN_H + 3, TFT_BLACK);
+    dnOldY = (int)dnY;
+    dnOldLeg = leg;
+  }
+
+  // piedritas del suelo (dan sensación de velocidad)
+  for (int i = 0; i < 8; i++) {
+    tft.fillRect((int)dnPebble[i], DN_GROUND + 6 + (i % 3) * 5, 3, 1, TFT_BLACK);
+    dnPebble[i] -= dnSpeed;
+    if (dnPebble[i] < 0) dnPebble[i] += 330;
+    tft.fillRect((int)dnPebble[i], DN_GROUND + 6 + (i % 3) * 5, 3, 1, tft.color565(90, 90, 90));
+  }
+
+  // cactus: mover, colisionar, generar
+  float lastX = -1000;
+  for (int i = 0; i < 3; i++) {
+    if (!dnObs[i].on) continue;
+    const CactusDef d = DN_TYPES[dnObs[i].type];
+    dnObs[i].x -= dnSpeed;
+    // solo se borra la franja que el cactus deja libre a su derecha (sin parpadeo)
+    tft.fillRect((int)dnObs[i].x + d.w, DN_GROUND - d.h, (int)dnSpeed + 3, d.h, TFT_BLACK);
+    if (dnObs[i].x + d.w < 0) {
+      tft.fillRect(0, DN_GROUND - d.h, d.w + (int)dnSpeed + 4, d.h, TFT_BLACK);
+      dnObs[i].on = false;
+      continue;
+    }
+    lastX = max(lastX, dnObs[i].x);
+    int cx = (int)dnObs[i].x + 2, cy = DN_GROUND - d.h + 2, cw = d.w - 4, ch = d.h - 2;
+    int px = DN_X + 4, py = (int)dnY + 3, pw = 14, ph = 20;
+    if (px < cx + cw && px + pw > cx && py < cy + ch && py + ph > cy) {
+      dnAlive = false;
+    }
+  }
+  if (dnAlive && lastX < 320 - (110 + dnSpeed * 14 + random(0, 110))) {
+    for (int i = 0; i < 3; i++) {
+      if (!dnObs[i].on) {
+        dnObs[i] = {320.0f, (uint8_t)random(0, 3), true};
+        break;
+      }
+    }
+  }
+  for (int i = 0; i < 3; i++)
+    if (dnObs[i].on) dnDrawCactus(dnObs[i].x, dnObs[i].type, tft.color565(200, 200, 200));
+
+  dnDrawDino((int)dnY, leg, TFT_WHITE, !dnAlive);
+
+  if (dnScore != dnShown) { dnShown = dnScore; dnDrawScore(); }
+  if (dnScore - dnLastAck >= 5) { dnLastAck = dnScore; ack("s" + String(dnScore)); }
+  if (!dnAlive) {
+    gameOverlay("GAME OVER", "Puntos " + String(dnScore));
+    ack("o" + String(dnScore));
+  }
+}
+
+// ---- Flappy: A o ↑ aletea; pasá entre los caños ----
+#define FB_GROUND 160
+#define FB_BX 56
+#define FB_BW 16
+#define FB_BH 12
+#define FB_PW 30
+#define FB_GAP 52
+struct Pipe { float x; int gapY; bool passed, on; };
+Pipe fbPipes[4];
+float fbY, fbVy, fbSpeed;
+int fbOldY, fbScore, fbShown;
+bool fbAlive = false, fbStarted = false;
+uint32_t fbNext = 0, fbDeadAt = 0;
+
+uint16_t fbSky() { return tft.color565(78, 192, 202); }
+
+void fbDrawPipe(const Pipe& p) {
+  uint16_t body = tft.color565(115, 191, 46), cap = tft.color565(80, 150, 30);
+  int x = (int)p.x, g = p.gapY;
+  tft.fillRect(x, 0, FB_PW, g - 8, body);
+  tft.fillRect(x - 2, g - 8, FB_PW + 4, 8, cap);
+  tft.fillRect(x - 2, g + FB_GAP, FB_PW + 4, 8, cap);
+  tft.fillRect(x, g + FB_GAP + 8, FB_PW, FB_GROUND - (g + FB_GAP + 8), body);
+}
+
+void fbDrawBird(int y) {
+  tft.fillRect(FB_BX, y, FB_BW, FB_BH, tft.color565(247, 213, 66));
+  tft.fillRect(FB_BX + 2, y + 6, 7, 4, tft.color565(230, 170, 50));   // ala
+  tft.fillRect(FB_BX + 10, y + 2, 4, 4, TFT_WHITE);                    // ojo
+  tft.fillRect(FB_BX + 12, y + 3, 2, 2, TFT_BLACK);
+  tft.fillRect(FB_BX + 15, y + 6, 5, 3, tft.color565(240, 100, 40));   // pico
+}
+
+void fbDrawScore() {
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.setTextSize(3);
+  tft.drawString(String(fbScore), 160, 8);
+}
+
+void fbReset() {
+  tft.fillScreen(fbSky());
+  tft.fillRect(0, FB_GROUND, 320, 10, tft.color565(222, 216, 149));
+  tft.fillRect(0, FB_GROUND, 320, 2, tft.color565(115, 191, 46));
+  for (int i = 0; i < 4; i++) fbPipes[i].on = false;
+  fbY = 70; fbVy = 0; fbSpeed = 2.4f;
+  fbOldY = (int)fbY;
+  fbScore = fbShown = 0;
+  fbAlive = true; fbStarted = false;
+  fbDrawBird((int)fbY);
+  fbDrawScore();
+  tft.setTextSize(2);
+  tft.setTextDatum(MC_DATUM);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString("Toca para volar", 160, 118);
+  fbNext = millis() + 300;
+  ack("s0");
+}
+
+void fbTick() {
+  int k;
+  while ((k = popKey())) {
+    bool flap = (k == K_A || k == K_UP);
+    if (!fbAlive) {
+      if (flap && millis() > fbDeadAt) fbReset();
+      continue;
+    }
+    if (flap) {
+      if (!fbStarted) {
+        fbStarted = true;
+        tft.fillRect(60, 104, 200, 28, fbSky());  // borra el cartel
+      }
+      fbVy = -4.4f;
+    }
+  }
+  if (!fbAlive || !fbStarted || millis() < fbNext) return;
+  fbNext = millis() + 16;
+
+  fbSpeed = min(3.6f, 2.4f + fbScore * 0.03f);
+  fbVy = min(fbVy + 0.28f, 6.5f);
+  fbY += fbVy;
+  if (fbY < 0) { fbY = 0; fbVy = 0; }
+
+  if (fbScore != fbShown) {  // limpiar el número viejo antes de redibujar
+    tft.fillRect(130, 6, 60, 28, fbSky());
+    fbShown = fbScore;
+  }
+  tft.fillRect(FB_BX - 1, fbOldY - 1, FB_BW + 7, FB_BH + 2, fbSky());
+  fbOldY = (int)fbY;
+
+  // caños: mover, puntuar, colisionar, generar
+  float lastX = -1000;
+  for (int i = 0; i < 4; i++) {
+    Pipe& p = fbPipes[i];
+    if (!p.on) continue;
+    p.x -= fbSpeed;
+    tft.fillRect((int)p.x + FB_PW + 2, 0, (int)fbSpeed + 3, FB_GROUND, fbSky());
+    if (p.x + FB_PW + 2 < 0) {
+      tft.fillRect(0, 0, FB_PW + 6 + (int)fbSpeed, FB_GROUND, fbSky());
+      p.on = false;
+      continue;
+    }
+    lastX = max(lastX, p.x);
+    if (!p.passed && p.x + FB_PW < FB_BX) { p.passed = true; fbScore++; ack("s" + String(fbScore)); }
+    int bx = FB_BX + 2, by = (int)fbY + 2, bw = FB_BW - 2, bh = FB_BH - 3;
+    if (bx + bw > p.x && bx < p.x + FB_PW && (by < p.gapY || by + bh > p.gapY + FB_GAP)) fbAlive = false;
+  }
+  if ((int)fbY + FB_BH >= FB_GROUND) { fbY = FB_GROUND - FB_BH; fbAlive = false; }
+  if (fbAlive && lastX < 320 - (150 + (int)fbSpeed * 6)) {
+    for (int i = 0; i < 4; i++) {
+      if (!fbPipes[i].on) { fbPipes[i] = {320.0f, (int)random(30, 79), false, true}; break; }
+    }
+  }
+  for (int i = 0; i < 4; i++) if (fbPipes[i].on) fbDrawPipe(fbPipes[i]);
+  fbDrawBird((int)fbY);
+  fbDrawScore();
+
+  if (!fbAlive) {
+    fbDeadAt = millis() + 500;
+    gameOverlay("GAME OVER", "Puntos " + String(fbScore));
+    ack("o" + String(fbScore));
+  }
+}
+
+// ---- Dibujo en vivo: la app manda trazos y se pintan al instante ----
+// Paquetes (DRAW): 01 = borrar | 02 [color u16 BE][ancho u8][n u8][(x u16, y u16) * n]
+#define DQ_N 32
+uint8_t dq[DQ_N][184];
+uint8_t dqLen[DQ_N];
+volatile uint8_t dqHead = 0, dqTail = 0;
+
+void dqPush(const uint8_t* d, size_t len) {
+  uint8_t n = (dqHead + 1) % DQ_N;
+  if (n == dqTail || len == 0 || len > 184) return;  // cola llena: se descarta
+  memcpy(dq[dqHead], d, len);
+  dqLen[dqHead] = len;
+  dqHead = n;
+}
+
+void drawReset() {
+  dqHead = dqTail = 0;
+  tft.fillScreen(TFT_BLACK);
+}
+
+// Reproductor: la app manda el cuadro como imagen (img_blit) y luego
+// actualiza la barra de progreso con rectángulos.
+void playerReset() {
+  dqHead = dqTail = 0;
+  tft.fillScreen(TFT_BLACK);
+}
+
+void drawTick() {
+  while (dqTail != dqHead) {
+    const uint8_t* p = dq[dqTail];
+    int len = dqLen[dqTail];
+    if (p[0] == 1) {
+      tft.fillScreen(TFT_BLACK);
+    } else if (p[0] == 4 && len >= 2) {  // varios rectángulos: [04][n]([color u16][x][y][w][h] u16 BE) * n
+      int n = p[1];
+      for (int i = 0; i < n && 2 + i * 10 + 9 < len; i++) {
+        const uint8_t* r = p + 2 + i * 10;
+        uint16_t col = (r[0] << 8) | r[1];
+        tft.fillRect((r[2] << 8) | r[3], (r[4] << 8) | r[5], (r[6] << 8) | r[7], (r[8] << 8) | r[9], col);
+      }
+    } else if (p[0] == 3 && len >= 11) {  // rectángulo: [03][color u16][x][y][w][h] (u16 BE)
+      uint16_t col = (p[1] << 8) | p[2];
+      int x = (p[3] << 8) | p[4], y = (p[5] << 8) | p[6];
+      int w = (p[7] << 8) | p[8], h = (p[9] << 8) | p[10];
+      tft.fillRect(x, y, w, h, col);
+    } else if (p[0] == 2 && len >= 5) {
+      uint16_t col = (p[1] << 8) | p[2];
+      int r = max(1, (int)p[3] / 2);
+      int n = p[4];
+      int px = 0, py = 0;
+      for (int i = 0; i < n && 5 + i * 4 + 3 < len; i++) {
+        int x = (p[5 + i * 4] << 8) | p[6 + i * 4];
+        int y = (p[7 + i * 4] << 8) | p[8 + i * 4];
+        if (i == 0) {
+          tft.fillCircle(x, y, r, col);
+        } else {
+          float dx = x - px, dy = y - py;
+          float dist = sqrtf(dx * dx + dy * dy);
+          int steps = max(1, (int)ceilf(dist / max(1.0f, r * 0.6f)));
+          for (int s2 = 1; s2 <= steps; s2++)
+            tft.fillCircle(px + dx * s2 / steps, py + dy * s2 / steps, r, col);
+        }
+        px = x; py = y;
+      }
+    }
+    dqTail = (dqTail + 1) % DQ_N;
+  }
+}
+
+// ---- Seguridad: solo celus emparejados ----
+// Todas las characteristics exigen conexión autenticada (passkey de 6 dígitos).
+// El código solo se muestra en la pantalla durante la "ventana de emparejamiento"
+// (mantener BOOT 2 s, o automática si no hay ningún celu emparejado).
+bool pairingOpen = false;
+uint32_t pairingUntil = 0, pairingPass = 0;
+volatile bool pairingDone = false;
+volatile bool pairReq = false, forgetReq = false;
+volatile bool linkUp = false, linkAuthed = false;
+volatile uint16_t linkHandle = 0;
+volatile uint32_t linkAt = 0;
+
+uint32_t randPass() { return 100000 + esp_random() % 900000; }
+void hidePasskey() { NimBLEDevice::setSecurityPasskey(randPass()); }  // nadie lo ve
+
+void openPairing(uint32_t ms) {
+  pairingPass = randPass();
+  NimBLEDevice::setSecurityPasskey(pairingPass);
+  pairingOpen = true;
+  pairingDone = false;
+  pairingUntil = millis() + ms;
+  gameReq = 6;
+}
+
+void pairDraw(bool full) {
+  uint32_t left = pairingUntil > millis() ? (pairingUntil - millis()) / 1000 : 0;
+  if (full) {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(TFT_WHITE);
+    tft.setTextSize(3);
+    tft.drawString("EMPAREJAR", 160, 14);
+    tft.setTextSize(6);
+    tft.setTextColor(tft.color565(120, 255, 170));
+    tft.drawString(String(pairingPass), 160, 62);
+    tft.setTextSize(2);
+    tft.setTextColor(tft.color565(150, 150, 150));
+    tft.drawString("Ingresa el codigo", 160, 124);
+  }
+  tft.fillRect(120, 148, 80, 18, TFT_BLACK);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextSize(2);
+  tft.setTextColor(tft.color565(150, 150, 150));
+  tft.drawString(String(left) + " s", 160, 148);
+}
+
+void pairTick() {
+  static uint32_t lastSec = 0;
+  if (millis() - lastSec >= 1000) { lastSec = millis(); pairDraw(false); }
+  if (pairingDone || millis() > pairingUntil) {
+    pairingOpen = false;
+    hidePasskey();
+    gameReq = -1;  // vuelve a lo que se mostraba
+  }
+}
+
+void forgetAll() {
+  NimBLEDevice::deleteAllBonds();
+  if (linkUp) NimBLEDevice::getServer()->disconnect(linkHandle);
+  gameOverlay("OLVIDADOS", "ningun celu");
+  delay(1500);
+  dirty = true;
+  openPairing(180000);  // para poder emparejar de nuevo
+}
+
+// ---- Efectos: animaciones generadas en la placa (sin tráfico Bluetooth) ----
+// Se calculan a 160x85 y se dibujan al doble. Los colores internos son RGB565
+// "nativos"; al empujar a la pantalla se intercambian los bytes (como las imágenes).
+#define FX_W 160
+#define FX_H 85
+uint16_t* fxBuf = nullptr;
+uint8_t *fxAng = nullptr, *fxRad = nullptr, *fxHeat = nullptr, *fxMx = nullptr;
+uint16_t fxPal[256], fxFire[256];
+uint8_t fxSin[256];
+bool fxLut = false;
+int fxId = 0, fxSpeed = 5, fxStarted = -1;
+uint16_t fxCol = 0;
+bool fxHasCol = false, fxNoSave = false;
+uint32_t fxT = 0, fxNext = 0;
+// estado propio de algunos efectos
+uint8_t spBar[20], spTgt[20], spPeak[20];
+int16_t stX[70], stY[70], stZ[70];
+int16_t mxHead[40];
+
+static inline uint16_t fxScale(uint16_t c, uint8_t b) {
+  uint16_t r = ((c >> 11) & 31) * b >> 8, g = ((c >> 5) & 63) * b >> 8, bl = (c & 31) * b >> 8;
+  return (r << 11) | (g << 5) | bl;
+}
+
+void fxBuildLut() {
+  for (int i = 0; i < 256; i++) {
+    fxSin[i] = (uint8_t)(127.5f + 127.5f * sinf(i * 2 * PI / 256));
+    float h = i / 256.0f * 6;
+    int k = (int)h;
+    float f = h - k;
+    uint8_t q = 255 * (1 - f), t = 255 * f, r, g, b;
+    switch (k % 6) {
+      case 0: r = 255; g = t; b = 0; break;
+      case 1: r = q; g = 255; b = 0; break;
+      case 2: r = 0; g = 255; b = t; break;
+      case 3: r = 0; g = q; b = 255; break;
+      case 4: r = t; g = 0; b = 255; break;
+      default: r = 255; g = 0; b = q; break;
+    }
+    fxPal[i] = tft.color565(r, g, b);
+    fxFire[i] = tft.color565(min(255, i * 3), constrain(i * 3 - 255, 0, 255), constrain(i * 3 - 510, 0, 255));
+  }
+  for (int y = 0; y < FX_H; y++)
+    for (int x = 0; x < FX_W; x++) {
+      float dx = x - 79.5f, dy = y - 42.0f;
+      fxRad[y * FX_W + x] = (uint8_t)min(255.0f, sqrtf(dx * dx + dy * dy) * 255.0f / 91.0f);
+      fxAng[y * FX_W + x] = (uint8_t)((atan2f(dy, dx) + PI) * 255.0f / (2 * PI));
+    }
+  fxLut = true;
+}
+
+void fxStart() {
+  if (!fxBuf) {
+    fxBuf = (uint16_t*)malloc(FX_W * FX_H * 2);
+    fxAng = (uint8_t*)malloc(FX_W * FX_H);
+    fxRad = (uint8_t*)malloc(FX_W * FX_H);
+    fxHeat = (uint8_t*)malloc(FX_W * FX_H);
+    fxMx = (uint8_t*)malloc(FX_W * FX_H);
+  }
+  if (!fxBuf || !fxAng || !fxRad || !fxHeat || !fxMx) return;
+  if (!fxLut) fxBuildLut();
+  tft.fillScreen(TFT_BLACK);
+  memset(fxBuf, 0, FX_W * FX_H * 2);
+  memset(fxHeat, 0, FX_W * FX_H);
+  memset(fxMx, 0, FX_W * FX_H);
+  memset(spBar, 0, sizeof(spBar));
+  memset(spPeak, 0, sizeof(spPeak));
+  for (int i = 0; i < 70; i++) { stX[i] = random(-160, 160); stY[i] = random(-85, 85); stZ[i] = random(20, 160); }
+  for (int i = 0; i < 40; i++) mxHead[i] = random(-FX_H, 0);
+  fxNext = 0;
+}
+
+void fxPush() {
+  static uint16_t line2[FX_W * 4];
+  for (int y = 0; y < FX_H; y++) {
+    const uint16_t* src = fxBuf + y * FX_W;
+    for (int x = 0; x < FX_W; x++) {
+      uint16_t v = __builtin_bswap16(src[x]);
+      line2[2 * x] = line2[2 * x + 1] = v;
+    }
+    memcpy(line2 + FX_W * 2, line2, FX_W * 4);
+    tft.pushImage(0, 2 * y, FX_W * 2, 2, line2);
+  }
+}
+
+void fxTick() {
+  if (!fxBuf || millis() < fxNext) return;
+  uint32_t period = 16;
+  fxT += fxSpeed;
+  uint8_t t = fxT >> 1;  // "tiempo" de 8 bits que avanza según la velocidad
+
+  switch (fxId) {
+    case 1: {  // Arcoíris diagonal
+      for (int y = 0; y < FX_H; y++)
+        for (int x = 0; x < FX_W; x++) fxBuf[y * FX_W + x] = fxPal[(uint8_t)(x + y * 2 + t)];
+      break;
+    }
+    case 2: {  // Respiración: un color que sube y baja suave
+      uint16_t base = fxHasCol ? fxCol : fxPal[(uint8_t)(fxT >> 4)];
+      uint8_t b = 12 + (fxSin[(uint8_t)(fxT >> 2)] * 243 >> 8);
+      tft.fillScreen(fxScale(base, b));
+      fxNext = millis() + 20;
+      return;
+    }
+    case 3: {  // Plasma psicodélico
+      for (int y = 0; y < FX_H; y++)
+        for (int x = 0; x < FX_W; x++) {
+          int v = fxSin[(uint8_t)(x * 3 + t)] + fxSin[(uint8_t)(y * 5 - t)] +
+                  fxSin[(uint8_t)((x + y) * 2 + t * 2)] + fxSin[(uint8_t)(fxRad[y * FX_W + x] * 3 - t)];
+          fxBuf[y * FX_W + x] = fxPal[(uint8_t)(v / 4 + t / 2)];
+        }
+      break;
+    }
+    case 4: {  // Túnel hipnótico
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        int r = fxRad[i];
+        int v = 2048 / (r + 14) * 4 + t * 2;
+        uint8_t chk = ((fxAng[i] * 2 + t) >> 4 ^ (v >> 4)) & 1 ? 255 : 90;
+        fxBuf[i] = fxScale(fxPal[(uint8_t)(v + fxAng[i] / 2)], chk);
+      }
+      break;
+    }
+    case 5: {  // Ondas concéntricas
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        uint8_t r = fxRad[i];
+        fxBuf[i] = fxScale(fxPal[(uint8_t)(r + t)], fxSin[(uint8_t)(r * 4 - t * 3)]);
+      }
+      break;
+    }
+    case 6: {  // Espectro (barras de ecualizador)
+      const int N = 20;
+      for (int i = 0; i < N; i++) {
+        if (random(0, 100) < 14) spTgt[i] = random(25, 255);
+        spBar[i] += ((int)spTgt[i] - (int)spBar[i]) / 3;
+        if (spBar[i] > spPeak[i]) spPeak[i] = spBar[i];
+        else if (spPeak[i] > 2) spPeak[i] -= 2;
+      }
+      memset(fxBuf, 0, FX_W * FX_H * 2);
+      for (int x = 0; x < FX_W; x++) {
+        int bi = x / 8;
+        if (x % 8 == 7) continue;  // separación entre barras
+        int h = spBar[bi] * FX_H / 255, pk = spPeak[bi] * FX_H / 255;
+        for (int k = 0; k < h; k++) {
+          int y = FX_H - 1 - k;
+          fxBuf[y * FX_W + x] = fxPal[(uint8_t)(85 - k * 85 / FX_H + (t >> 3))];  // verde→rojo
+        }
+        if (pk < FX_H) fxBuf[(FX_H - 1 - pk) * FX_W + x] = 0xFFFF;
+      }
+      period = 33;
+      break;
+    }
+    case 7: {  // Fuego
+      for (int x = 0; x < FX_W; x++) {
+        fxHeat[(FX_H - 1) * FX_W + x] = random(150, 256);
+        fxHeat[(FX_H - 2) * FX_W + x] = random(120, 256);
+      }
+      for (int y = 0; y < FX_H - 2; y++)
+        for (int x = 0; x < FX_W; x++) {
+          int xl = x > 0 ? x - 1 : x, xr = x < FX_W - 1 ? x + 1 : x;
+          int v = fxHeat[(y + 1) * FX_W + xl] + fxHeat[(y + 1) * FX_W + x] +
+                  fxHeat[(y + 1) * FX_W + xr] + fxHeat[(y + 2) * FX_W + x];
+          v = v / 4 - random(0, 3);
+          fxHeat[y * FX_W + x] = v < 0 ? 0 : v;
+        }
+      for (int i = 0; i < FX_W * FX_H; i++) fxBuf[i] = fxFire[fxHeat[i]];
+      period = 45 - fxSpeed * 3;
+      break;
+    }
+    case 8: {  // Estrellas (viaje por el espacio)
+      memset(fxBuf, 0, FX_W * FX_H * 2);
+      uint16_t base = fxHasCol ? fxCol : 0xFFFF;
+      for (int i = 0; i < 70; i++) {
+        stZ[i] -= 1 + fxSpeed / 3;
+        if (stZ[i] < 4) { stX[i] = random(-160, 160); stY[i] = random(-85, 85); stZ[i] = 160; }
+        int sx = 80 + stX[i] * 40 / stZ[i], sy = 42 + stY[i] * 40 / stZ[i];
+        if (sx < 0 || sx >= FX_W - 1 || sy < 0 || sy >= FX_H - 1) { stZ[i] = 3; continue; }
+        uint16_t c = fxScale(base, 255 - stZ[i] * 255 / 170);
+        fxBuf[sy * FX_W + sx] = c;
+        if (stZ[i] < 70) { fxBuf[sy * FX_W + sx + 1] = c; fxBuf[(sy + 1) * FX_W + sx] = c; }
+      }
+      break;
+    }
+    case 9: {  // Lluvia digital
+      uint16_t base = fxHasCol ? fxCol : tft.color565(0, 255, 70);
+      for (int i = 0; i < FX_W * FX_H; i++) fxMx[i] = fxMx[i] > 6 ? fxMx[i] - (fxMx[i] >> 3) - 2 : 0;
+      for (int c = 0; c < 40; c++) {
+        mxHead[c] += 1 + fxSpeed / 4;
+        if (mxHead[c] >= FX_H + random(0, 20)) mxHead[c] = random(-30, 0);
+        if (mxHead[c] >= 0 && mxHead[c] < FX_H)
+          for (int dx = 0; dx < 3; dx++) fxMx[mxHead[c] * FX_W + c * 4 + dx] = 255;
+      }
+      for (int i = 0; i < FX_W * FX_H; i++) fxBuf[i] = fxScale(base, fxMx[i]);
+      break;
+    }
+    default:
+      break;
+  }
+  fxPush();
+  fxNext = millis() + period;
+}
+
+void saveFx(bool on) {
+  prefs.begin("hebilla", false);
+  prefs.putBool("fx", on);
+  if (on) {
+    prefs.putUChar("fxid", fxId);
+    prefs.putUChar("fxs", fxSpeed);
+    prefs.putUShort("fxc", fxCol);
+    prefs.putBool("fxhc", fxHasCol);
+  }
+  prefs.end();
+}
+
+void loadFx() {  // autoarranque del efecto
+  prefs.begin("hebilla", true);
+  bool on = prefs.getBool("fx", false);
+  if (on) {
+    fxId = prefs.getUChar("fxid", 1);
+    fxSpeed = prefs.getUChar("fxs", 5);
+    fxCol = prefs.getUShort("fxc", 0);
+    fxHasCol = prefs.getBool("fxhc", false);
+  }
+  prefs.end();
+  if (on) gameReq = 8;
+}
+
+void gameProcess() {
+  if (imgBlit) {
+    imgBlit = false;
+    if (imgBuf) tft.pushImage(0, 0, IMG_W, IMG_H, imgBuf);
+  }
+  if (gameReq) {
+    int r = gameReq;
+    gameReq = 0;
+    if (r >= 1 && r <= 8) {
+      gameId = r;
+      bool sameFx = (r == 8 && st.mode == MODE_GAME && fxStarted == fxId);
+      if (st.mode != MODE_GAME) prevSt = st;
+      gifStop();
+      portENTER_CRITICAL(&mux);
+      st.mode = MODE_GAME;
+      portEXIT_CRITICAL(&mux);
+      while (popKey()) {}
+      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) playerReset(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
+      if (r == 8 && !fxNoSave) saveFx(true);
+      if (r != 8) fxStarted = -1;
+    } else if (r == -1 && st.mode == MODE_GAME) {
+      if (gameId == 8) { saveFx(false); fxStarted = -1; }
+      portENTER_CRITICAL(&mux);
+      st = prevSt;
+      dirty = true;
+      portEXIT_CRITICAL(&mux);
+      if (st.mode == MODE_GIF && !gifStart()) st.mode = MODE_TEXT;
+    }
+  }
+  if (st.mode == MODE_GAME) {
+    if (gameId == 1) snTick(); else if (gameId == 2) pgTick(); else if (gameId == 3) dnTick(); else if (gameId == 4) fbTick(); else if (gameId == 5 || gameId == 7) drawTick(); else if (gameId == 8) fxTick(); else pairTick();
+  }
+}
+
+// ---------- comandos ----------
+
+void applyCommand(const String& json) {
+  noSave = false;
+  JsonDocument doc;
+  if (deserializeJson(doc, json)) return;
+  const char* c = doc["c"] | "";
+
+  portENTER_CRITICAL(&mux);
+  if (!strcmp(c, "text")) {
+    st.mode = MODE_TEXT;
+    st.text = doc["t"] | "";
+    st.fg = parseColor(doc["fg"] | "#FFFFFF", TFT_WHITE);
+    st.bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
+    st.size = constrain((int)(doc["size"] | 3), 1, 8);
+  } else if (!strcmp(c, "color")) {
+    st.mode = MODE_COLOR;
+    st.bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
+  } else if (!strcmp(c, "anim")) {
+    st.mode = MODE_ANIM;  // por ahora solo "rainbow"
+    st.speed = constrain((int)(doc["speed"] | 5), 1, 10);
+  } else if (!strcmp(c, "fx")) {
+    const char* n = doc["n"] | "";
+    static const char* names[] = {"", "rainbow", "breathing", "plasma", "tunnel", "ripples", "spectrum", "fire", "stars", "matrix"};
+    for (int i = 1; i < 10; i++) if (!strcmp(n, names[i])) fxId = i;
+    fxSpeed = constrain((int)(doc["s"] | 5), 1, 10);
+    const char* col = doc["col"] | (const char*)nullptr;
+    fxHasCol = col != nullptr;
+    if (col) fxCol = parseColor(col, 0xFFFF);
+    fxNoSave = doc["p"] | false;
+    gameReq = 8;
+  } else if (!strcmp(c, "img_blit")) {
+    imgBlit = true;
+  } else if (!strcmp(c, "pair")) {
+    pairReq = true;
+  } else if (!strcmp(c, "forget")) {
+    forgetReq = true;
+  } else if (!strcmp(c, "game")) {
+    const char* n = doc["n"] | "";
+    gameReq = !strcmp(n, "snake") ? 1 : !strcmp(n, "pong") ? 2 : !strcmp(n, "dino") ? 3 : !strcmp(n, "flappy") ? 4 : !strcmp(n, "draw") ? 5 : !strcmp(n, "player") ? 7 : (!strcmp(n, "off") ? -1 : 0);
+  } else if (!strcmp(c, "img_show")) {
+    st.mode = MODE_IMAGE;
+    saveImgFlag = true;
+    Serial.printf("img_show: chunks=%u bytes=%u bad=%u (esperado %u)\n", rxChunks,
+                  rxBytes, rxBad, IMG_BYTES);
+    Serial.printf("primeros bytes: %02X %02X %02X %02X %02X %02X\n",
+                  ((uint8_t*)imgBuf)[0], ((uint8_t*)imgBuf)[1], ((uint8_t*)imgBuf)[2],
+                  ((uint8_t*)imgBuf)[3], ((uint8_t*)imgBuf)[4], ((uint8_t*)imgBuf)[5]);
+    rxChunks = rxBytes = rxBad = 0;
+  } else if (!strcmp(c, "bright")) {
+    st.bright = constrain((int)(doc["v"] | 200), 0, 255);
+    noSave = doc["p"] | false;
+  }
+  bool isBright = !strcmp(c, "bright");
+  if (!isBright) dirty = true;
+  portEXIT_CRITICAL(&mux);
+  if (isBright) setBrightness(st.bright);  // sin redibujar: no parpadea
+}
+
+// ---------- BLE ----------
+
+class CmdCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    pendingJson = String(v.c_str());
+    hasPending = true;  // se procesa en loop(), no en la tarea BLE
+  }
+};
+
+// Chunk de imagen: [offset u32 LE][datos]. Se copia directo al buffer.
+class ImgCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    if (!imgBuf || v.size() <= 4) { rxBad++; return; }
+    uint32_t off;
+    memcpy(&off, v.data(), 4);
+    size_t len = v.size() - 4;
+    if (off + len > IMG_BYTES) { rxBad++; return; }
+    rxChunks++;
+    rxBytes += len;
+    memcpy((uint8_t*)imgBuf + off, v.data() + 4, len);
+  }
+};
+
+// Paquetes GIF: 01 BEGIN [count u16][delay u16 * count] | 02 DATA [off u16][bytes]
+//               03 FRAME_END [idx u16]                  | 04 PLAY
+class GifCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    if (v.empty()) return;
+    const uint8_t* d = (const uint8_t*)v.data();
+    switch (d[0]) {
+      case 1:
+        if (v.size() >= 3) {
+          uint16_t n = d[1] | (d[2] << 8);
+          if (n == 0 || n > GIF_MAX || v.size() < (size_t)(3 + 2 * n)) return;
+          gCount = n;
+          memcpy(gDelays, d + 3, 2 * n);
+          gBeginFlag = true;
+        }
+        break;
+      case 2:
+        if (v.size() > 3 && gifStage) {
+          uint16_t off = d[1] | (d[2] << 8);
+          size_t len = v.size() - 3;
+          if (off + len <= GF_BYTES) memcpy(gifStage + off, d + 3, len);
+        }
+        break;
+      case 3:
+        if (v.size() >= 3) gFrameEnd = d[1] | (d[2] << 8);
+        break;
+      case 4:
+        gPlayFlag = true;
+        break;
+    }
+  }
+};
+
+class InputCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    for (char ch : v) pushKey((uint8_t)ch);
+  }
+};
+
+class DrawCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c) override {
+    std::string v = c->getValue();
+    dqPush((const uint8_t*)v.data(), v.size());
+  }
+};
+
+class ServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer*, ble_gap_conn_desc* desc) override {
+    linkUp = true;
+    linkAuthed = false;
+    linkHandle = desc->conn_handle;
+    linkAt = millis();
+    Serial.println("BLE: conectado (sin autenticar)");
+  }
+  void onDisconnect(NimBLEServer*) override {
+    linkUp = false;
+    linkAuthed = false;
+    if (!pairingOpen) hidePasskey();
+    Serial.println("BLE: desconectado");
+    NimBLEDevice::startAdvertising();
+  }
+  void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
+    if (desc->sec_state.encrypted) {
+      linkAuthed = true;
+      if (pairingOpen && desc->sec_state.bonded) pairingDone = true;
+      Serial.println("BLE: autenticado");
+    }
+  }
+};
+
+void setupBle() {
+  NimBLEDevice::init("Hebilla");
+  NimBLEDevice::setMTU(185);
+  NimBLEDevice::setSecurityAuth(true, true, true);          // bonding + MITM + LE Secure Connections
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);   // el código se muestra en la pantalla
+  hidePasskey();
+  NimBLEServer* server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCallbacks());
+  NimBLEService* svc = server->createService(SERVICE_UUID);
+
+  NimBLECharacteristic* cmd = svc->createCharacteristic(
+      CMD_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  cmd->setCallbacks(new CmdCallbacks());
+
+  NimBLECharacteristic* img = svc->createCharacteristic(
+      IMG_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  img->setCallbacks(new ImgCallbacks());
+
+  NimBLECharacteristic* inp = svc->createCharacteristic(
+      INPUT_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  inp->setCallbacks(new InputCallbacks());
+
+  NimBLECharacteristic* drw = svc->createCharacteristic(
+      DRAW_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  drw->setCallbacks(new DrawCallbacks());
+
+  NimBLECharacteristic* gif = svc->createCharacteristic(
+      GIF_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_AUTHEN);
+  gif->setCallbacks(new GifCallbacks());
+
+  stateChar = svc->createCharacteristic(
+      STATE_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_AUTHEN | NIMBLE_PROPERTY::NOTIFY);
+  String init = "{\"ok\":1,\"b\":" + String(st.bright) + "}";
+  stateChar->setValue((const uint8_t*)init.c_str(), init.length());
+
+  svc->start();
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  adv->addServiceUUID(SERVICE_UUID);
+  adv->setScanResponse(true);
+  adv->start();
+}
+
+// ---------- arduino ----------
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_POWER_ON, OUTPUT);
+  digitalWrite(PIN_POWER_ON, HIGH);
+
+  tft.init();
+  tft.setRotation(1);  // horizontal 320x170, USB a la derecha
+  ledcSetup(0, 5000, 8);
+  ledcAttachPin(PIN_BL, 0);
+
+  imgBuf = (uint16_t*)heap_caps_malloc(IMG_BYTES, MALLOC_CAP_SPIRAM);
+  if (!imgBuf) imgBuf = (uint16_t*)malloc(IMG_BYTES);
+  if (imgBuf) memset(imgBuf, 0, IMG_BYTES);
+
+  gifStage = (uint8_t*)malloc(GF_BYTES);
+  Serial.printf("LittleFS: %s\n", LittleFS.begin(true) ? "ok" : "FALLO");
+
+  loadState();
+  loadFx();
+
+  pinMode(0, INPUT_PULLUP);   // BOOT
+  pinMode(14, INPUT_PULLUP);  // KEY
+
+  setupBle();
+  if (NimBLEDevice::getNumBonds() == 0) openPairing(180000);  // primer uso
+  render();
+}
+
+void loop() {
+  // BOOT 2 s = abrir emparejamiento · KEY 5 s = olvidar todos los celus
+  static uint32_t b1At = 0, b2At = 0;
+  static bool b2Fired = false;
+  if (!digitalRead(0)) {
+    if (!b1At) b1At = millis();
+    else if (millis() - b1At > 2000 && !pairingOpen) openPairing(60000);
+  } else b1At = 0;
+  if (!digitalRead(14)) {
+    if (!b2At) b2At = millis();
+    else if (!b2Fired && millis() - b2At > 5000) { b2Fired = true; forgetAll(); }
+  } else { b2At = 0; b2Fired = false; }
+
+  if (pairReq) { pairReq = false; if (!pairingOpen) openPairing(60000); }
+  if (forgetReq) { forgetReq = false; forgetAll(); }
+  // Una conexión que no se autentica en 8 s se corta (fuera del emparejamiento).
+  if (linkUp && !linkAuthed && !pairingOpen && millis() - linkAt > 8000) {
+    NimBLEDevice::getServer()->disconnect(linkHandle);
+    linkUp = false;
+  }
+
+  if (hasPending) {
+    hasPending = false;
+    applyCommand(pendingJson);
+    if (!noSave) saveState();
+  }
+  gifProcess();
+  gameProcess();
+  if (dirty) render();
+  if (saveImgFlag) {
+    saveImgFlag = false;
+    saveImage();
+  }
+  animTick();
+  gifTick();
+  delay(5);
+}

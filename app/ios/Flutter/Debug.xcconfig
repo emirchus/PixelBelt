@@ -1,0 +1,4 @@
+#include "Generated.xcconfig"
+
+ARCHS=arm64
+ONLY_ACTIVE_ARCH=YES
