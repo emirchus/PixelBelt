@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "skills": {
+    "flutter-animations": {
+      "source": "MADTeacher/mad-agents-skills",
+      "commit": "2fb67e384c6d91f32025bd96400d33b73f21bdc7",
+      "sourceType": "github",
+      "skillPath": "flutter-animations/SKILL.md",
+      "computedHash": "8dbaafa7cf75772b389d2ee2560c772378b72e1e50bd53eced99dc93912fe7fb"
+    },
+    "flutter-ui-ux": {
+      "source": "ajianaz/skills-collection",
+      "commit": "f1d8f59331cdc81888fc730a04366370ece51361",
+      "sourceType": "github",
+      "skillPath": "skills/flutter-ui-ux/SKILL.md",
+      "computedHash": "a0b3c3b122fb1f44bc2ecfa5c60a2dfc864748058fe508bec2126e31990644d7"
+    }
+  }
+}
