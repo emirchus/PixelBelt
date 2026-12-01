@@ -21,7 +21,7 @@ class NowPlaying {
 /// Qué está sonando en el celu (Android: sesiones de medios + acceso a
 /// notificaciones). En iOS no existe una API equivalente.
 class MediaBridge {
-  static const _ch = MethodChannel('hebilla/media');
+  static const _ch = MethodChannel('pixelbelt/media');
   static bool get supported => Platform.isAndroid;
 
   static Future<bool> hasAccess() async {

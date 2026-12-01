@@ -1,6 +1,6 @@
-# App
+# PixelBelt
 
-App Flutter que controla la hebilla por Bluetooth LE. Se llama **Hebilla App**, guarda el id de la última placa y se reconecta sola (al abrir y cada vez que se corta), con reintentos de 2 s a 10 s. El contrato BLE está en [PROTOCOL.md](../PROTOCOL.md).
+**PixelBelt** es la app Flutter que controla la hebilla por Bluetooth LE. Guarda el id de la última placa y se reconecta sola (al abrir y cada vez que se corta), con reintentos de 2 s a 10 s. El contrato BLE está en [PROTOCOL.md](../PROTOCOL.md).
 
 ## Requisitos
 
@@ -56,4 +56,4 @@ lib/
   util/              Raster de texto, marcos del reproductor, puente de medios
 ```
 
-El canal nativo de medios es `hebilla/media` (`android/`). Los permisos de Bluetooth ya están en `AndroidManifest.xml` y en `ios/Runner/Info.plist`.
+El canal nativo de medios es `pixelbelt/media` (`android/`). Los permisos de Bluetooth ya están en `AndroidManifest.xml` y en `ios/Runner/Info.plist`. El paquete es `com.emirchus.pixelbelt`.

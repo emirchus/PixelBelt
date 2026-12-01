@@ -1,4 +1,4 @@
-package com.emirchus.hebilla_app
+package com.emirchus.pixelbelt
 
 import android.service.notification.NotificationListenerService
 

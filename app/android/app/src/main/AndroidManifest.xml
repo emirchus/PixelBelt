@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
     <application
-        android:label="hebilla_app"
+        android:label="PixelBelt"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -33,7 +33,7 @@
         <!-- Para leer qué está sonando en el celu (Acceso a notificaciones) -->
         <service
             android:name=".MediaListener"
-            android:label="Hebilla"
+            android:label="PixelBelt"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

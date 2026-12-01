@@ -26,7 +26,16 @@ ThemeData vercelTheme() {
     ),
     splashFactory: NoSplash.splashFactory,
     highlightColor: Colors.transparent,
-    textTheme: base.textTheme.apply(bodyColor: V.text, displayColor: V.text),
+    textTheme: base.textTheme.apply(
+      fontFamily: 'GeistPixelSquare',
+      bodyColor: V.text,
+      displayColor: V.text,
+    ),
+    primaryTextTheme: base.primaryTextTheme.apply(
+      fontFamily: 'GeistPixelSquare',
+      bodyColor: V.text,
+      displayColor: V.text,
+    ),
     dividerColor: V.border,
     inputDecorationTheme: InputDecorationTheme(
       filled: true,

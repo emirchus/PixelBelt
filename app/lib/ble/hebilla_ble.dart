@@ -44,6 +44,18 @@ class HebillaBle extends ChangeNotifier {
 
   bool get connected => state == LinkState.connected;
 
+  /// `false` hasta leer si hay una hebilla guardada. Evita un flash de
+  /// «primera vez» antes de arrancar la reconexión.
+  bool ready = false;
+  bool get hasSavedDevice => _savedId != null;
+
+  /// Vuelve a intentar con la última hebilla (después de cancelar).
+  void reconnectSaved() {
+    if (_savedId == null || connected) return;
+    _want = true;
+    _reconnectLoop();
+  }
+
   // --- Reconexión automática ---
   bool reconnecting = false;
   bool _want = false; // el usuario quiere estar conectado
@@ -57,6 +69,8 @@ class HebillaBle extends ChangeNotifier {
         'last_device',
       );
     } catch (_) {}
+    ready = true;
+    notifyListeners();
     if (_savedId != null) {
       _want = true;
       _reconnectLoop();

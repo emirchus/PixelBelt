@@ -1,16 +1,16 @@
 # Hebilla
 
-Hebilla con pantalla a color y una app de celular que la controla por Bluetooth. La placa es una LilyGo T-Display-S3 (ESP32-S3, ST7789 320×170). Al encender restaura lo último que se mostró.
+Hebilla con pantalla a color y la app PixelBelt, que la controla por Bluetooth. La placa es una LilyGo T-Display-S3 (ESP32-S3, ST7789 320×170). Al encender restaura lo último que se mostró.
 
 ```
-app/        App Flutter (Android / iOS)
+app/        App PixelBelt (Flutter, Android / iOS)
 firmware/   Firmware PlatformIO (Arduino)
 PROTOCOL.md Contrato BLE entre la app y la placa
 ```
 
 ## Qué hace la app
 
-La app se anuncia como dispositivo `Hebilla`, se reconecta sola a la última placa y pide emparejamiento BLE (passkey de 6 dígitos).
+PixelBelt se reconecta sola a la última placa y pide emparejamiento BLE (passkey de 6 dígitos). La placa se anuncia como `Hebilla`.
 
 | Pestaña | Qué manda a la placa |
 |---|---|

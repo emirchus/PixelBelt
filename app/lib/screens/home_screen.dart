@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
-import '../widgets/device_sheet.dart';
+import 'connect_home.dart';
 import 'draw_tab.dart';
 import '../widgets/brightness_sheet.dart';
 import 'effects_tab.dart';
@@ -61,49 +61,53 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: ble,
       builder: (context, _) => Scaffold(
         body: SafeArea(
-          child: Column(
-            children: [
-              _Header(ble: ble),
-              _TabBar(
-                tabs: _tabs,
-                index: _tab,
-                enabled: const {0, 1, 2, 3, 4, 5, 6},
-                onTap: (i) => setState(() => _tab = i),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: switch (_tab) {
-                    1 => ImageTab(
-                      onSend: (d, p) => ble.sendImage(d, onProgress: p),
-                      canSend: ble.connected,
-                    ),
-                    2 => GifTab(
-                      onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
-                      lastError: () => ble.lastError,
-                      canSend: ble.connected,
-                    ),
-                    3 => DrawTab(
-                      onSend: (d, p) => ble.sendImage(d, onProgress: p),
-                      canSend: ble.connected,
-                      ble: ble,
-                    ),
-                    4 => GamesTab(ble: ble),
-                    5 => MusicTab(ble: ble),
-                    6 => EffectsTab(ble: ble),
-                    _ => TextTab(
-                      onSend: ble.send,
-                      onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
-                      canSend: ble.connected,
-                    ),
-                  },
-                ),
-              ),
-            ],
-          ),
+          child: ble.connected ? _connected() : ConnectHome(ble: ble),
         ),
       ),
+    );
+  }
+
+  Widget _connected() {
+    return Column(
+      children: [
+        _Header(ble: ble),
+        _TabBar(
+          tabs: _tabs,
+          index: _tab,
+          enabled: const {0, 1, 2, 3, 4, 5, 6},
+          onTap: (i) => setState(() => _tab = i),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: switch (_tab) {
+              1 => ImageTab(
+                onSend: (d, p) => ble.sendImage(d, onProgress: p),
+                canSend: true,
+              ),
+              2 => GifTab(
+                onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
+                lastError: () => ble.lastError,
+                canSend: true,
+              ),
+              3 => DrawTab(
+                onSend: (d, p) => ble.sendImage(d, onProgress: p),
+                canSend: true,
+                ble: ble,
+              ),
+              4 => GamesTab(ble: ble),
+              5 => MusicTab(ble: ble),
+              6 => EffectsTab(ble: ble),
+              _ => TextTab(
+                onSend: ble.send,
+                onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
+                canSend: true,
+              ),
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -114,38 +118,25 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (dot, text) = switch (ble.state) {
-      LinkState.connected => (V.green, 'Conectado'),
-      _ when ble.reconnecting => (V.blue, 'Reconectando…'),
-      LinkState.connecting => (V.blue, 'Conectando…'),
-      LinkState.disconnected => (V.dim, 'Sin conexión'),
-    };
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
       child: Row(
         children: [
+          const Text(
+            'PixelBelt',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
           const Spacer(),
           IconButton(
             tooltip: 'Brillo',
-            onPressed: ble.connected
-                ? () => showBrightnessSheet(context, ble)
-                : null,
+            onPressed: () => showBrightnessSheet(context, ble),
             icon: const Icon(Icons.wb_sunny_outlined, size: 20),
             color: V.text,
-            disabledColor: V.dim,
           ),
           const SizedBox(width: 4),
           InkWell(
             borderRadius: BorderRadius.circular(999),
-            onTap: () {
-              if (ble.connected) {
-                ble.disconnect();
-              } else if (ble.reconnecting) {
-                ble.cancelReconnect();
-              } else {
-                showDeviceSheet(context, ble);
-              }
-            },
+            onTap: ble.disconnect,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
@@ -158,13 +149,13 @@ class _Header extends StatelessWidget {
                   Container(
                     width: 6,
                     height: 6,
-                    decoration: BoxDecoration(
-                      color: dot,
+                    decoration: const BoxDecoration(
+                      color: V.green,
                       shape: BoxShape.circle,
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(text, style: const TextStyle(fontSize: 12)),
+                  const Text('Conectado', style: TextStyle(fontSize: 12)),
                 ],
               ),
             ),

@@ -1,4 +1,4 @@
-package com.emirchus.hebilla_app
+package com.emirchus.pixelbelt
 
 import android.content.ComponentName
 import android.content.Context
@@ -37,7 +37,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hebilla/media")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pixelbelt/media")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "hasAccess" -> result.success(hasAccess())

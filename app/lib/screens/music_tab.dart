@@ -234,7 +234,7 @@ class _MusicTabState extends State<MusicTab> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Activá "Hebilla" en la lista que se abre y volvé a la app.',
+            'Activá "PixelBelt" en la lista que se abre y volvé a la app.',
             style: TextStyle(color: V.dim, fontSize: 12),
           ),
         ],
