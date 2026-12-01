@@ -1002,6 +1002,16 @@ uint32_t fxT = 0, fxNext = 0;
 uint8_t spBar[20], spTgt[20], spPeak[20];
 int16_t stX[70], stY[70], stZ[70];
 int16_t mxHead[40];
+// radar: blips que nacen al pasar el haz
+uint8_t rdAng[16], rdRad[16], rdLife[16];
+// gusanos: cabezas (x/y en 8.8 fijo, dir 0-255)
+uint16_t wmX[5], wmY[5];
+uint8_t wmDir[5], wmHue[5];
+// tormenta: gotas
+int16_t stDropX[40], stDropY[40];
+uint8_t stDropSp[40];
+uint8_t stFlash = 0;
+uint32_t stNextBolt = 0;
 
 static inline uint16_t fxScale(uint16_t c, uint8_t b) {
   uint16_t r = ((c >> 11) & 31) * b >> 8, g = ((c >> 5) & 63) * b >> 8, bl = (c & 31) * b >> 8;
@@ -1024,7 +1034,16 @@ void fxBuildLut() {
       default: r = 255; g = 0; b = q; break;
     }
     fxPal[i] = tft.color565(r, g, b);
-    fxFire[i] = tft.color565(min(255, i * 3), constrain(i * 3 - 255, 0, 255), constrain(i * 3 - 510, 0, 255));
+    // Paleta del fuego de Doom: negro, rojo, naranja, amarillo, blanco.
+    static const uint32_t doomRgb[37] = {
+      0x070707, 0x1F0707, 0x2F0F07, 0x470F07, 0x571707, 0x671F07, 0x771F07, 0x8F2707,
+      0x9F2F07, 0xAF3F07, 0xBF4707, 0xC74707, 0xDF4F07, 0xDF5707, 0xDF5707, 0xD75F07,
+      0xD75F07, 0xD7670F, 0xCF6F0F, 0xCF770F, 0xCF7F0F, 0xCF8717, 0xC78717, 0xC78F17,
+      0xC7971F, 0xBF9F1F, 0xBF9F1F, 0xBFA727, 0xBFA727, 0xBFAF2F, 0xB7AF2F, 0xB7B72F,
+      0xB7B737, 0xCFCF6F, 0xDFDF9F, 0xEFEFC7, 0xFFFFFF,
+    };
+    uint32_t c = doomRgb[i < 37 ? i : 36];
+    fxFire[i] = tft.color565((c >> 16) & 255, (c >> 8) & 255, c & 255);
   }
   for (int y = 0; y < FX_H; y++)
     for (int x = 0; x < FX_W; x++) {
@@ -1053,6 +1072,20 @@ void fxStart() {
   memset(spPeak, 0, sizeof(spPeak));
   for (int i = 0; i < 70; i++) { stX[i] = random(-160, 160); stY[i] = random(-85, 85); stZ[i] = random(20, 160); }
   for (int i = 0; i < 40; i++) mxHead[i] = random(-FX_H, 0);
+  memset(rdLife, 0, sizeof(rdLife));
+  for (int i = 0; i < 5; i++) {
+    wmX[i] = random(0, FX_W) << 8;
+    wmY[i] = random(0, FX_H) << 8;
+    wmDir[i] = random(0, 256);
+    wmHue[i] = i * 51;
+  }
+  for (int i = 0; i < 40; i++) {
+    stDropX[i] = random(0, FX_W);
+    stDropY[i] = random(-FX_H, FX_H);
+    stDropSp[i] = 1 + random(0, 3);
+  }
+  stFlash = 0;
+  stNextBolt = 0;
   fxNext = 0;
 }
 
@@ -1135,20 +1168,27 @@ void fxTick() {
       period = 33;
       break;
     }
-    case 7: {  // Fuego
-      for (int x = 0; x < FX_W; x++) {
-        fxHeat[(FX_H - 1) * FX_W + x] = random(150, 256);
-        fxHeat[(FX_H - 2) * FX_W + x] = random(120, 256);
-      }
-      for (int y = 0; y < FX_H - 2; y++)
+    case 7: {  // Fuego estilo Doom: el calor nace abajo y trepa perdiendo intensidad
+      for (int x = 0; x < FX_W; x++) fxHeat[(FX_H - 1) * FX_W + x] = 36;
+      for (int y = 1; y < FX_H; y++)
         for (int x = 0; x < FX_W; x++) {
-          int xl = x > 0 ? x - 1 : x, xr = x < FX_W - 1 ? x + 1 : x;
-          int v = fxHeat[(y + 1) * FX_W + xl] + fxHeat[(y + 1) * FX_W + x] +
-                  fxHeat[(y + 1) * FX_W + xr] + fxHeat[(y + 2) * FX_W + x];
-          v = v / 4 - random(0, 3);
-          fxHeat[y * FX_W + x] = v < 0 ? 0 : v;
+          int src = y * FX_W + x;
+          uint8_t pixel = fxHeat[src];
+          if (pixel == 0) {
+            fxHeat[src - FX_W] = 0;
+            continue;
+          }
+          int wind = random(0, 4);
+          int dstX = x - wind + 1;
+          if (dstX < 0) dstX = 0;
+          else if (dstX >= FX_W) dstX = FX_W - 1;
+          int decay = (int)pixel - (wind & 1);
+          fxHeat[(y - 1) * FX_W + dstX] = decay < 0 ? 0 : decay;
         }
-      for (int i = 0; i < FX_W * FX_H; i++) fxBuf[i] = fxFire[fxHeat[i]];
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        uint8_t h = fxHeat[i];
+        fxBuf[i] = fxFire[h > 36 ? 36 : h];
+      }
       period = 45 - fxSpeed * 3;
       break;
     }
@@ -1176,6 +1216,202 @@ void fxTick() {
           for (int dx = 0; dx < 3; dx++) fxMx[mxHead[c] * FX_W + c * 4 + dx] = 255;
       }
       for (int i = 0; i < FX_W * FX_H; i++) fxBuf[i] = fxScale(base, fxMx[i]);
+      break;
+    }
+    case 10: {  // Lava lamp (metaballs)
+      int bx[6], by[6];
+      for (int i = 0; i < 6; i++) {
+        bx[i] = 20 + ((fxSin[(uint8_t)(t + i * 43)] * (FX_W - 40)) >> 8);
+        by[i] = 10 + ((fxSin[(uint8_t)(t / 2 + i * 71 + 90)] * (FX_H - 20)) >> 8);
+      }
+      const int R2 = 28 * 28;
+      for (int y = 0; y < FX_H; y++)
+        for (int x = 0; x < FX_W; x++) {
+          int field = 0;
+          for (int i = 0; i < 6; i++) {
+            int dx = x - bx[i], dy = y - by[i];
+            int d2 = dx * dx + dy * dy + 1;
+            field += R2 / d2;
+          }
+          if (field > 255) field = 255;
+          fxBuf[y * FX_W + x] = field > 18 ? fxPal[(uint8_t)(field + (t >> 1))] : tft.color565(8, 2, 12);
+        }
+      period = 28;
+      break;
+    }
+    case 11: {  // Aurora boreal
+      uint16_t green = tft.color565(40, 255, 120), violet = tft.color565(160, 60, 255);
+      uint16_t bg = tft.color565(2, 4, 18);
+      for (int x = 0; x < FX_W; x++) {
+        int edge = 18 + (fxSin[(uint8_t)(x * 2 + t / 2)] >> 2) + (fxSin[(uint8_t)(x * 5 + t)] >> 3) +
+                   (fxSin[(uint8_t)(x + t / 3 + 40)] >> 4);
+        for (int y = 0; y < FX_H; y++) {
+          int d = y - edge;
+          uint8_t b = 0;
+          if (d >= -8 && d < 48) {
+            int fall = 255 - d * 4;
+            if (fall < 0) fall = 0;
+            int soft = 255 - abs(d < 0 ? d * 20 : 0);
+            if (soft < 0) soft = 0;
+            b = (fall * soft) >> 8;
+            b = (b * (180 + (fxSin[(uint8_t)(x * 3 + y + t)] >> 2))) >> 8;
+          }
+          uint16_t col = ((x + (t >> 3)) & 32) ? violet : green;
+          fxBuf[y * FX_W + x] = b > 8 ? fxScale(col, b) : bg;
+        }
+      }
+      period = 24;
+      break;
+    }
+    case 12: {  // Latido (corazón lub-dub)
+      // fase 0..63: golpe 0-6, golpe 10-16, reposo
+      uint8_t ph = (fxT >> 2) & 63;
+      uint8_t beat = 0;
+      if (ph < 6) beat = 255 - ph * 40;
+      else if (ph >= 10 && ph < 16) beat = 220 - (ph - 10) * 35;
+      float s = 28.0f + beat * (14.0f / 255.0f);
+      uint16_t red = tft.color565(255, 30, 60);
+      memset(fxBuf, 0, FX_W * FX_H * 2);
+      for (int y = 0; y < FX_H; y++)
+        for (int x = 0; x < FX_W; x++) {
+          float u = (x - 80) / s, v = (42 - y) / s;
+          float a = u * u + v * v - 1.0f;
+          float f = a * a * a - u * u * v * v * v;
+          if (f <= 0.0f) {
+            uint8_t glow = beat > 40 ? beat : 40;
+            fxBuf[y * FX_W + x] = fxScale(red, glow);
+          } else if (f < 0.35f) {
+            fxBuf[y * FX_W + x] = fxScale(red, (uint8_t)((0.35f - f) / 0.35f * beat));
+          }
+        }
+      period = 22;
+      break;
+    }
+    case 13: {  // Radar
+      uint8_t sweep = t;
+      uint16_t green = tft.color565(0, 255, 70), dim = tft.color565(0, 40, 18);
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        uint8_t a = fxAng[i], r = fxRad[i];
+        uint8_t da = (uint8_t)(a - sweep);
+        uint8_t wedge = da < 12 ? 255 - da * 18 : 0;
+        uint8_t ring = ((r + 4) & 63) < 2 && r < 240 ? 45 : 0;
+        uint8_t b = wedge > ring ? wedge : ring;
+        if (r < 3) b = 255;
+        if (r > 240) b = 0;
+        fxBuf[i] = b ? fxScale(green, b > 45 ? b : 45) : 0;
+        if (!wedge && ring) fxBuf[i] = dim;
+        if (r < 3) fxBuf[i] = green;
+      }
+      for (int i = 0; i < 16; i++) {
+        if (rdLife[i] == 0 && random(0, 40) == 0) {
+          rdAng[i] = sweep;
+          rdRad[i] = 30 + random(0, 180);
+          rdLife[i] = 40 + random(0, 40);
+        }
+        if (rdLife[i] == 0) continue;
+        rdLife[i]--;
+        // fxSin: 128±127; radio LUT ~0..255 ≈ 0..91 px
+        int cx = 80 + ((int)(fxSin[(uint8_t)(rdAng[i] + 64)] - 128) * (int)rdRad[i]) / 400;
+        int cy = 42 + ((int)(fxSin[rdAng[i]] - 128) * (int)rdRad[i]) / 400;
+        if (cx < 1 || cx >= FX_W - 1 || cy < 1 || cy >= FX_H - 1) continue;
+        uint8_t b = rdLife[i] * 6;
+        if (b > 255) b = 255;
+        uint16_t c = fxScale(green, b);
+        fxBuf[cy * FX_W + cx] = c;
+        fxBuf[cy * FX_W + cx + 1] = c;
+        fxBuf[(cy + 1) * FX_W + cx] = c;
+      }
+      period = 20;
+      break;
+    }
+    case 14: {  // Caleidoscopio (6 gajos)
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        uint8_t a = (uint8_t)(fxAng[i] + t);
+        // 6 sectores de ~42.67 → usamos 43
+        uint8_t sec = 43;
+        uint8_t fold = a % (sec * 2);
+        if (fold > sec) fold = sec * 2 - fold;
+        fxBuf[i] = fxPal[(uint8_t)(fxRad[i] + fold * 3 + (t >> 1))];
+      }
+      break;
+    }
+    case 15: {  // Gusanos de colores
+      for (int i = 0; i < FX_W * FX_H; i++) fxMx[i] = fxMx[i] > 8 ? fxMx[i] - (fxMx[i] >> 3) - 3 : 0;
+      for (int w = 0; w < 5; w++) {
+        wmDir[w] += (int8_t)(fxSin[(uint8_t)(t + w * 50)] - 128) >> 5;
+        int step = 180 + fxSpeed * 20;
+        wmX[w] += ((int)(fxSin[(uint8_t)(wmDir[w] + 64)] - 128) * step) / 128;
+        wmY[w] += ((int)(fxSin[wmDir[w]] - 128) * step) / 128;
+        int hx = wmX[w] >> 8, hy = wmY[w] >> 8;
+        if (hx < 0) { hx = FX_W - 1; wmX[w] = hx << 8; }
+        if (hx >= FX_W) { hx = 0; wmX[w] = 0; }
+        if (hy < 0) { hy = FX_H - 1; wmY[w] = hy << 8; }
+        if (hy >= FX_H) { hy = 0; wmY[w] = 0; }
+        for (int dy = -1; dy <= 1; dy++)
+          for (int dx = -1; dx <= 1; dx++) {
+            int px = hx + dx, py = hy + dy;
+            if (px < 0 || px >= FX_W || py < 0 || py >= FX_H) continue;
+            fxMx[py * FX_W + px] = 255;
+            fxHeat[py * FX_W + px] = wmHue[w];  // tono por gusano
+          }
+        wmHue[w] += 1 + fxSpeed / 5;
+      }
+      for (int i = 0; i < FX_W * FX_H; i++) {
+        uint8_t b = fxMx[i];
+        fxBuf[i] = b ? fxScale(fxPal[fxHeat[i]], b) : 0;
+      }
+      break;
+    }
+    case 16: {  // Lluvia con relámpagos
+      memset(fxBuf, 0, FX_W * FX_H * 2);
+      uint16_t drop = tft.color565(120, 160, 255);
+      for (int i = 0; i < 40; i++) {
+        stDropY[i] += stDropSp[i] + fxSpeed / 3;
+        if (stDropY[i] >= FX_H) {
+          stDropY[i] = random(-20, 0);
+          stDropX[i] = random(0, FX_W);
+          stDropSp[i] = 1 + random(0, 3);
+        }
+        int x = stDropX[i], y = stDropY[i];
+        if (y >= 0 && y < FX_H - 2 && x >= 0 && x < FX_W) {
+          fxBuf[y * FX_W + x] = drop;
+          if (y + 1 < FX_H) fxBuf[(y + 1) * FX_W + x] = fxScale(drop, 160);
+          if (y + 2 < FX_H) fxBuf[(y + 2) * FX_W + x] = fxScale(drop, 80);
+        }
+      }
+      if (stFlash == 0 && millis() > stNextBolt) {
+        stFlash = 2 + random(0, 2);
+        stNextBolt = millis() + 2500 + random(0, 5000) - fxSpeed * 150;
+      }
+      if (stFlash > 0) {
+        uint8_t b = stFlash == 1 ? 100 : 220;
+        uint16_t flash = fxScale(tft.color565(200, 220, 255), b);
+        for (int i = 0; i < FX_W * FX_H; i++) {
+          uint16_t c = fxBuf[i];
+          if (!c) fxBuf[i] = flash;
+          else fxBuf[i] = 0xFFFF;
+        }
+        stFlash--;
+      }
+      period = 24;
+      break;
+    }
+    case 17: {  // Marea (nivel que sube y baja + onda)
+      uint16_t water = fxHasCol ? fxCol : tft.color565(30, 120, 255);
+      uint16_t deep = fxScale(water, 140);
+      uint16_t sky = tft.color565(4, 8, 20);
+      int mid = FX_H / 2;
+      int level = mid + ((int)(fxSin[(uint8_t)(fxT >> 3)] - 128) * (FX_H / 3)) / 128;
+      for (int x = 0; x < FX_W; x++) {
+        int wave = (fxSin[(uint8_t)(x * 3 + t)] - 128) >> 4;
+        int surf = level + wave;
+        for (int y = 0; y < FX_H; y++) {
+          if (y > surf + 1) fxBuf[y * FX_W + x] = deep;
+          else if (y >= surf - 1) fxBuf[y * FX_W + x] = water;
+          else fxBuf[y * FX_W + x] = sky;
+        }
+      }
+      period = 22;
       break;
     }
     default:
@@ -1267,8 +1503,11 @@ void applyCommand(const String& json) {
     st.speed = constrain((int)(doc["speed"] | 5), 1, 10);
   } else if (!strcmp(c, "fx")) {
     const char* n = doc["n"] | "";
-    static const char* names[] = {"", "rainbow", "breathing", "plasma", "tunnel", "ripples", "spectrum", "fire", "stars", "matrix"};
-    for (int i = 1; i < 10; i++) if (!strcmp(n, names[i])) fxId = i;
+    static const char* names[] = {
+        "", "rainbow", "breathing", "plasma", "tunnel", "ripples", "spectrum", "fire", "stars", "matrix",
+        "lava", "aurora", "pulse", "radar", "kaleido", "worms", "storm", "tide",
+    };
+    for (int i = 1; i < 18; i++) if (!strcmp(n, names[i])) fxId = i;
     fxSpeed = constrain((int)(doc["s"] | 5), 1, 10);
     const char* col = doc["col"] | (const char*)nullptr;
     fxHasCol = col != nullptr;

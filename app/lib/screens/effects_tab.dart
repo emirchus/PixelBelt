@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -72,7 +73,7 @@ const _fxs = <_Fx>[
     Color(0xFFF7DC6F),
     Color(0xFFFF4D4D),
   ]),
-  _Fx('fire', 'Fuego', 'Llamas que suben desde abajo.', [
+  _Fx('fire', 'Fuego', 'Fuego pixelado que trepa desde abajo, estilo Doom.', [
     Color(0xFFFFFFFF),
     Color(0xFFF7DC6F),
     Color(0xFFFF7A00),
@@ -89,6 +90,71 @@ const _fxs = <_Fx>[
     Color(0xFF00FF46),
     Color(0xFF003B10),
   ], usesColor: true),
+  _Fx('lava', 'Lava lamp', 'Manchas de colores que se funden y se separan.', [
+    Color(0xFFFF0080),
+    Color(0xFFFF6B00),
+    Color(0xFF7928CA),
+    Color(0xFF1A0530),
+  ]),
+  _Fx(
+    'aurora',
+    'Aurora boreal',
+    'Cortinas verdes y violetas que ondulan lento.',
+    [
+      Color(0xFF28FF88),
+      Color(0xFFA03CFF),
+      Color(0xFF041228),
+    ],
+  ),
+  _Fx('pulse', 'Latido', 'Un corazón que pulsa con doble golpe, estilo ECG.', [
+    Color(0xFF1A0008),
+    Color(0xFFFF1E3C),
+    Color(0xFFFF8FA0),
+  ]),
+  _Fx('radar', 'Radar', 'Barrido verde girando con puntitos que aparecen.', [
+    Color(0xFF020806),
+    Color(0xFF00FF46),
+    Color(0xFF003B18),
+  ]),
+  _Fx(
+    'kaleido',
+    'Caleidoscopio',
+    'Formas simétricas que rotan y cambian de color.',
+    [
+      Color(0xFFFF0080),
+      Color(0xFF00C2FF),
+      Color(0xFFF5A623),
+      Color(0xFF7928CA),
+    ],
+  ),
+  _Fx(
+    'worms',
+    'Gusanos',
+    'Líneas que se mueven dejando estela fluorescente.',
+    [
+      Color(0xFF050510),
+      Color(0xFF39FF14),
+      Color(0xFFFF00AA),
+      Color(0xFF00E5FF),
+    ],
+  ),
+  _Fx(
+    'storm',
+    'Tormenta',
+    'Gotas cayendo y un flash de relámpago de vez en cuando.',
+    [
+      Color(0xFF060812),
+      Color(0xFF7890FF),
+      Color(0xFFE8F0FF),
+    ],
+  ),
+  _Fx(
+    'tide',
+    'Marea',
+    'Un color de fondo que sube y baja como el agua.',
+    [Color(0xFF040814), Color(0xFF1E78FF), Color(0xFF0A3A80)],
+    usesColor: true,
+  ),
 ];
 
 class EffectsTab extends StatefulWidget {
@@ -534,9 +600,9 @@ class _FxPainter extends CustomPainter {
       case 'plasma':
         _plasma(canvas, size);
       case 'tunnel':
-        _rings(canvas, size, soft: false);
+        _tunnel(canvas, size);
       case 'ripples':
-        _rings(canvas, size, soft: true);
+        _ripples(canvas, size);
       case 'spectrum':
         _bars(canvas, size);
       case 'fire':
@@ -545,6 +611,22 @@ class _FxPainter extends CustomPainter {
         _stars(canvas, size);
       case 'matrix':
         _matrix(canvas, size);
+      case 'lava':
+        _lava(canvas, size);
+      case 'aurora':
+        _aurora(canvas, size);
+      case 'pulse':
+        _pulse(canvas, size);
+      case 'radar':
+        _radar(canvas, size);
+      case 'kaleido':
+        _kaleido(canvas, size);
+      case 'worms':
+        _worms(canvas, size);
+      case 'storm':
+        _storm(canvas, size);
+      case 'tide':
+        _tide(canvas, size);
       default:
         _fill(canvas, size, colors.first);
     }
@@ -564,13 +646,28 @@ class _FxPainter extends CustomPainter {
     final band = span / n;
     final shift = (t * span) % (band * n);
     for (var i = -n; i < n * 2; i++) {
+      final from = colors[_mod(i, n)];
+      final to = colors[_mod(i + 1, n)];
+      final rect = Rect.fromLTWH(
+        -span,
+        -span + i * band - shift,
+        span * 2,
+        band + 1,
+      );
       canvas.drawRect(
-        Rect.fromLTWH(-span, -span + i * band - shift, span * 2, band + 1),
-        Paint()..color = colors[i.abs() % n],
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [from, to],
+          ).createShader(rect),
       );
     }
     canvas.restore();
   }
+
+  int _mod(int i, int n) => (i % n + n) % n;
 
   void _breath(Canvas canvas, Size size) {
     _fill(canvas, size, colors.first);
@@ -592,53 +689,127 @@ class _FxPainter extends CustomPainter {
   }
 
   void _plasma(Canvas canvas, Size size) {
-    _fill(canvas, size, const Color(0xFF140018));
-    final spots = <(double, double, int)>[
-      (
-        0.32 + 0.28 * math.sin(t * math.pi * 2),
-        0.38 + 0.22 * math.cos(t * math.pi * 2),
-        0,
-      ),
-      (
-        0.68 + 0.2 * math.cos(t * math.pi * 2 * 1.3),
-        0.62 + 0.2 * math.sin(t * math.pi * 2),
-        1,
-      ),
-      (
-        0.48 + 0.26 * math.sin(t * math.pi * 2 * 0.8 + 1.2),
-        0.3 + 0.18 * math.cos(t * math.pi * 2 * 1.1),
-        2,
-      ),
-    ];
-    for (final (x, y, i) in spots) {
-      final color = colors[i % colors.length];
-      final center = Offset(size.width * x, size.height * y);
-      final paint = Paint()
-        ..blendMode = BlendMode.plus
-        ..shader = RadialGradient(
-          colors: [color.withValues(alpha: 0.95), color.withValues(alpha: 0)],
-        ).createShader(
-          Rect.fromCircle(center: center, radius: size.shortestSide * 0.72),
+    const gx = 16, gy = 11;
+    final positions = <Offset>[];
+    final cols = <Color>[];
+    for (var y = 0; y <= gy; y++) {
+      for (var x = 0; x <= gx; x++) {
+        final u = x / gx;
+        final v = y / gy;
+        positions.add(Offset(u * size.width, v * size.height));
+        final s1 = math.sin(u * 7.5 + t * math.pi * 2);
+        final s2 = math.sin(v * 6.2 + t * math.pi * 2 * 1.35);
+        final s3 = math.sin((u + v) * 5.4 + t * math.pi * 2 * 0.8);
+        final s4 = math.sin(
+          math.sqrt(math.pow(u - 0.5, 2) + math.pow(v - 0.5, 2)) * 14 -
+              t * math.pi * 2 * 1.6,
         );
-      canvas.drawRect(Offset.zero & size, paint);
+        final n = (s1 + s2 + s3 + s4) / 4;
+        final hue = (200 + n * 160) % 360;
+        final value = (0.42 + 0.58 * (0.5 + 0.5 * s1)).clamp(0.0, 1.0);
+        cols.add(HSVColor.fromAHSV(1, hue, 0.88, value).toColor());
+      }
     }
+    final indices = <int>[];
+    for (var y = 0; y < gy; y++) {
+      for (var x = 0; x < gx; x++) {
+        final i = y * (gx + 1) + x;
+        final row = gx + 1;
+        indices.addAll([i, i + 1, i + row, i + 1, i + row + 1, i + row]);
+      }
+    }
+    canvas.drawVertices(
+      Vertices(VertexMode.triangles, positions, colors: cols, indices: indices),
+      BlendMode.src,
+      Paint(),
+    );
   }
 
-  void _rings(Canvas canvas, Size size, {required bool soft}) {
-    _fill(canvas, size, colors.length > 1 ? colors[1] : Colors.black);
+  void _tunnel(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF07010F));
     final center = size.center(Offset.zero);
-    final maxR = size.longestSide * 0.78;
-    const rings = 6;
-    for (var i = rings; i >= 0; i--) {
-      final phase = (i / rings + (soft ? t : 1 - t)) % 1;
-      final radius = math.max(1.0, phase * maxR);
-      final color = colors[(i + (t * rings).floor()) % colors.length];
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = soft ? 3 : maxR / rings * 0.72
-        ..color = soft ? color.withValues(alpha: (1 - phase) * 0.95) : color;
-      canvas.drawCircle(center, radius, paint);
+    final maxR = size.shortestSide * 0.78;
+    const rings = 9;
+    const blue = Color(0xFF2F7BFF);
+    const pink = Color(0xFFFF2E88);
+    for (var i = 0; i < rings; i++) {
+      final p = (i / rings + t) % 1.0;
+      final radius = math.max(2.0, maxR * math.pow(p, 0.85));
+      final color = i.isEven ? blue : pink;
+      final near = 0.35 + 0.65 * p;
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 5
+          ..color = color.withValues(alpha: 0.28 * near)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
+      );
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.7
+          ..color = Color.lerp(color, Colors.white, 0.25 + 0.35 * p)!.withValues(
+            alpha: 0.55 + 0.45 * p,
+          ),
+      );
     }
+    canvas.drawCircle(
+      center,
+      7,
+      Paint()
+        ..color = const Color(0xCCFFFFFF)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+  }
+
+  void _ripples(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF1A4C8C), Color(0xFF0A1430), Color(0xFF05060F)],
+          stops: [0, 0.58, 1],
+        ).createShader(rect),
+    );
+    final center = size.center(Offset.zero);
+    const waves = 4;
+    for (var i = 0; i < waves; i++) {
+      final p = (t + i / waves) % 1.0;
+      if (p > 0.92) continue;
+      final radius = 8 + p * size.shortestSide * 0.48;
+      final fade = (1 - p) * (1 - p);
+      final color = i.isEven ? const Color(0xFF5AE6FF) : const Color(0xFFC084FC);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6
+          ..color = color.withValues(alpha: 0.4 * fade)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = color.withValues(alpha: 0.2 + 0.8 * fade),
+      );
+    }
+    final pulse = 0.65 + 0.35 * math.sin(t * math.pi * 2);
+    canvas.drawCircle(
+      center,
+      4 * pulse,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.9)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+    );
   }
 
   void _bars(Canvas canvas, Size size) {
@@ -668,26 +839,30 @@ class _FxPainter extends CustomPainter {
   }
 
   void _fire(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.bottomCenter,
-          end: Alignment.topCenter,
-          colors: colors,
-        ).createShader(Offset.zero & size),
-    );
-    final rng = math.Random(7);
-    for (var i = 0; i < 7; i++) {
-      final x = rng.nextDouble();
-      final speed = 0.45 + rng.nextDouble();
-      final y = 1 - ((t * speed + rng.nextDouble()) % 1);
-      final hot = colors[rng.nextInt(math.min(3, colors.length))];
-      canvas.drawCircle(
-        Offset(size.width * x, size.height * y),
-        5 + rng.nextDouble() * 9,
-        Paint()..color = hot.withValues(alpha: 0.28 * (1 - y)),
-      );
+    if (size.isEmpty) return;
+    // Pixel chico para que el calor se apague antes de llegar arriba, como en Doom.
+    final cols = math.max(24, (size.width / 2).round());
+    final rows = math.max(20, (size.height / 2).round());
+    final sim = _DoomFire.shared;
+    sim.ensure(cols, rows);
+    sim.advance(t);
+
+    _fill(canvas, size, _doomPalette[0]);
+    final cw = size.width / cols;
+    final ch = size.height / rows;
+    final paint = Paint()..isAntiAlias = false;
+    final heat = sim.heat;
+    for (var y = 0; y < rows; y++) {
+      final row = y * cols;
+      for (var x = 0; x < cols; x++) {
+        final v = heat[row + x];
+        if (v == 0) continue;
+        paint.color = _doomPalette[v];
+        canvas.drawRect(
+          Rect.fromLTWH(x * cw, y * ch, cw + 0.6, ch + 0.6),
+          paint,
+        );
+      }
     }
   }
 
@@ -711,34 +886,480 @@ class _FxPainter extends CustomPainter {
   }
 
   void _matrix(Canvas canvas, Size size) {
-    _fill(canvas, size, Colors.black);
-    const cols = 7;
+    _fill(canvas, size, const Color(0xFF020604));
+    const cols = 13;
     final cw = size.width / cols;
     final rng = math.Random(11);
-    final head = colors.length > 1 ? colors[1] : const Color(0xFF00FF46);
-    final tail = colors.length > 2 ? colors[2] : const Color(0xFF003B10);
+    const step = 7.0;
     for (var i = 0; i < cols; i++) {
-      final speed = 0.55 + rng.nextDouble() * 0.7;
+      final speed = 0.4 + rng.nextDouble() * 0.85;
       final offset = rng.nextDouble();
-      const cells = 5;
-      final ch = size.height / cells;
-      for (var j = 0; j < cells; j++) {
-        final y = ((j / cells + t * speed + offset) % 1) * size.height;
-        final bright = j == (t * cells).floor() % cells;
+      final trail = 7 + rng.nextInt(6);
+      final glyphW = rng.nextDouble() > 0.5 ? 2.4 : 3.2;
+      final travel = size.height + trail * step;
+      final head = ((t * speed + offset) % 1) * travel - 4;
+      final x = i * cw + (cw - glyphW) / 2;
+      for (var k = 0; k < trail; k++) {
+        final y = head - k * step;
+        if (y < -6 || y > size.height) continue;
+        final fade = math.pow(1 - k / trail, 1.35).toDouble();
+        final color = k == 0
+            ? const Color(0xFFE9FFE8)
+            : Color.lerp(const Color(0xFF063318), const Color(0xFF39FF6A), fade)!;
+        if (k == 0) {
+          canvas.drawRect(
+            Rect.fromLTWH(x - 1, y - 1, glyphW + 2, 7),
+            Paint()
+              ..color = const Color(0x6639FF6A)
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+          );
+        }
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(i * cw + 3, y, cw - 6, ch * 0.45),
-            const Radius.circular(1),
+            Rect.fromLTWH(x, y, glyphW, 5),
+            const Radius.circular(0.6),
           ),
-          Paint()..color = bright ? head : tail,
+          Paint()..color = color.withValues(alpha: k == 0 ? 1 : 0.35 + fade * 0.65),
         );
       }
     }
   }
 
+  void _lava(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF12041A));
+    final blobs = <Offset>[];
+    final blobColors = <Color>[
+      const Color(0xFFFF2E88),
+      const Color(0xFFFF6B00),
+      const Color(0xFFC084FC),
+      const Color(0xFFFF0080),
+      const Color(0xFFF5A623),
+      const Color(0xFF7C3AED),
+    ];
+    for (var i = 0; i < 6; i++) {
+      final x =
+          size.width *
+          (0.18 +
+              0.64 *
+                  (0.5 +
+                      0.5 *
+                          math.sin(t * math.pi * 2 + i * 1.7)));
+      final y =
+          size.height *
+          (0.2 +
+              0.6 *
+                  (0.5 +
+                      0.5 *
+                          math.sin(t * math.pi * 1.1 + i * 2.3 + 1)));
+      blobs.add(Offset(x, y));
+    }
+    for (var i = 0; i < blobs.length; i++) {
+      final r = size.shortestSide * (0.22 + 0.06 * (i % 3));
+      canvas.drawCircle(
+        blobs[i],
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              blobColors[i].withValues(alpha: 0.85),
+              blobColors[i].withValues(alpha: 0.35),
+              blobColors[i].withValues(alpha: 0),
+            ],
+            stops: const [0, 0.45, 1],
+          ).createShader(Rect.fromCircle(center: blobs[i], radius: r))
+          ..blendMode = BlendMode.plus,
+      );
+    }
+  }
+
+  void _aurora(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF040C1C));
+    for (var band = 0; band < 3; band++) {
+      final path = Path();
+      final base = size.height * (0.22 + band * 0.18);
+      final color = band.isEven
+          ? const Color(0xFF28FF88)
+          : const Color(0xFFA03CFF);
+      path.moveTo(0, size.height);
+      for (var x = 0; x <= size.width.toInt(); x += 4) {
+        final y =
+            base +
+            math.sin(x * 0.04 + t * math.pi * 2 + band) * 10 +
+            math.sin(x * 0.09 + t * math.pi * 1.3 + band * 2) * 6;
+        path.lineTo(x.toDouble(), y);
+      }
+      path
+        ..lineTo(size.width, size.height)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              color.withValues(alpha: 0.55),
+              color.withValues(alpha: 0.08),
+              Colors.transparent,
+            ],
+          ).createShader(Offset.zero & size),
+      );
+    }
+  }
+
+  void _pulse(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF100008));
+    // lub-dub: dos picos por ciclo
+    final phase = (t * 2) % 1.0;
+    double beat;
+    if (phase < 0.12) {
+      beat = phase / 0.12;
+    } else if (phase < 0.22) {
+      beat = 1 - (phase - 0.12) / 0.1;
+    } else if (phase < 0.32) {
+      beat = (phase - 0.22) / 0.1 * 0.75;
+    } else if (phase < 0.42) {
+      beat = 0.75 * (1 - (phase - 0.32) / 0.1);
+    } else {
+      beat = 0;
+    }
+    final scale = 0.72 + 0.28 * beat;
+    final center = size.center(Offset.zero);
+    final heart = Path();
+    for (var i = 0; i <= 64; i++) {
+      final a = i / 64 * math.pi * 2;
+      final x = 16 * math.pow(math.sin(a), 3);
+      final y =
+          -(13 * math.cos(a) -
+              5 * math.cos(2 * a) -
+              2 * math.cos(3 * a) -
+              math.cos(4 * a));
+      final p =
+          center +
+          Offset(x * size.shortestSide * 0.022 * scale,
+              y * size.shortestSide * 0.022 * scale);
+      if (i == 0) {
+        heart.moveTo(p.dx, p.dy);
+      } else {
+        heart.lineTo(p.dx, p.dy);
+      }
+    }
+    heart.close();
+    canvas.drawPath(
+      heart,
+      Paint()
+        ..color = const Color(0xFFFF1E3C).withValues(alpha: 0.35 + 0.55 * beat)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4 + 6 * beat),
+    );
+    canvas.drawPath(
+      heart,
+      Paint()..color = Color.lerp(
+        const Color(0xFFFF1E3C),
+        Colors.white,
+        0.15 + 0.35 * beat,
+      )!,
+    );
+  }
+
+  void _radar(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF020806));
+    final center = size.center(Offset.zero);
+    final maxR = size.shortestSide * 0.48;
+    const green = Color(0xFF00FF46);
+    for (var i = 1; i <= 3; i++) {
+      canvas.drawCircle(
+        center,
+        maxR * i / 3,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = green.withValues(alpha: 0.25),
+      );
+    }
+    final sweep = t * math.pi * 2;
+    final sweepPath = Path()
+      ..moveTo(center.dx, center.dy)
+      ..arcTo(
+        Rect.fromCircle(center: center, radius: maxR),
+        sweep - 0.55,
+        0.55,
+        false,
+      )
+      ..close();
+    canvas.drawPath(
+      sweepPath,
+      Paint()..color = green.withValues(alpha: 0.28),
+    );
+    canvas.drawLine(
+      center,
+      center + Offset(math.cos(sweep), math.sin(sweep)) * maxR,
+      Paint()
+        ..color = green
+        ..strokeWidth = 1.5,
+    );
+    final rng = math.Random(7);
+    for (var i = 0; i < 8; i++) {
+      final life = ((t * 1.7 + rng.nextDouble()) % 1.0);
+      final fade = (1 - life).clamp(0.0, 1.0);
+      final ang = rng.nextDouble() * math.pi * 2;
+      final rad = maxR * (0.2 + rng.nextDouble() * 0.7);
+      final p = center + Offset(math.cos(ang), math.sin(ang)) * rad;
+      canvas.drawCircle(
+        p,
+        1.6,
+        Paint()..color = green.withValues(alpha: 0.2 + 0.8 * fade),
+      );
+    }
+    canvas.drawCircle(center, 2.2, Paint()..color = green);
+  }
+
+  void _kaleido(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF0A0414));
+    final center = size.center(Offset.zero);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(t * math.pi * 2);
+    for (var wedge = 0; wedge < 6; wedge++) {
+      canvas.save();
+      canvas.rotate(wedge * math.pi / 3);
+      if (wedge.isOdd) canvas.scale(1, -1);
+      final hue = (wedge * 55 + t * 360) % 360;
+      final c = HSVColor.fromAHSV(1, hue, 0.85, 0.95).toColor();
+      final path = Path()
+        ..moveTo(0, 0)
+        ..lineTo(size.shortestSide * 0.42, 0)
+        ..lineTo(size.shortestSide * 0.28, size.shortestSide * 0.18)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [c, c.withValues(alpha: 0.15)],
+          ).createShader(Rect.fromLTWH(0, 0, size.shortestSide * 0.42, size.shortestSide * 0.2)),
+      );
+      canvas.drawCircle(
+        Offset(size.shortestSide * 0.22, size.shortestSide * 0.08),
+        5 + 3 * math.sin(t * math.pi * 2 + wedge),
+        Paint()..color = Color.lerp(c, Colors.white, 0.35)!,
+      );
+      canvas.restore();
+    }
+    canvas.restore();
+  }
+
+  void _worms(Canvas canvas, Size size) {
+    _fill(canvas, size, const Color(0xFF050510));
+    final palette = [
+      const Color(0xFF39FF14),
+      const Color(0xFFFF00AA),
+      const Color(0xFF00E5FF),
+      const Color(0xFFFFE600),
+      const Color(0xFFFF6B00),
+    ];
+    for (var w = 0; w < 5; w++) {
+      final path = Path();
+      Offset? prev;
+      for (var s = 0; s < 18; s++) {
+        final u = t * (1.2 + w * 0.15) - s * 0.035;
+        final x =
+            size.width *
+            (0.5 +
+                0.4 *
+                    math.sin(u * math.pi * 2 + w * 1.3) *
+                    math.cos(u * math.pi + w));
+        final y =
+            size.height *
+            (0.5 +
+                0.38 *
+                    math.cos(u * math.pi * 2 * 0.9 + w * 0.8));
+        final p = Offset(x, y);
+        if (prev == null) {
+          path.moveTo(p.dx, p.dy);
+        } else {
+          path.lineTo(p.dx, p.dy);
+        }
+        prev = p;
+      }
+      final fade = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round
+        ..color = palette[w].withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3);
+      canvas.drawPath(path, fade);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round
+          ..color = palette[w],
+      );
+    }
+  }
+
+  void _storm(Canvas canvas, Size size) {
+    final flash = ((t * 5) % 1.0) < 0.06;
+    _fill(
+      canvas,
+      size,
+      flash ? const Color(0xFFB8C8E8) : const Color(0xFF060812),
+    );
+    final rng = math.Random(3);
+    for (var i = 0; i < 28; i++) {
+      final x = rng.nextDouble() * size.width;
+      final speed = 0.5 + rng.nextDouble();
+      final y = ((t * speed + rng.nextDouble()) % 1.0) * (size.height + 12) - 6;
+      final paint = Paint()
+        ..color = flash
+            ? Colors.white
+            : const Color(0xFF7890FF).withValues(alpha: 0.7)
+        ..strokeWidth = 1.2
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(x, y), Offset(x, y + 6), paint);
+    }
+  }
+
+  void _tide(Canvas canvas, Size size) {
+    final sky = colors.isNotEmpty ? colors.first : const Color(0xFF040814);
+    final water = colors.length > 1 ? colors[1] : const Color(0xFF1E78FF);
+    _fill(canvas, size, sky);
+    final level =
+        size.height * (0.35 + 0.3 * (0.5 + 0.5 * math.sin(t * math.pi * 2)));
+    final path = Path()..moveTo(0, size.height);
+    for (var x = 0; x <= size.width.toInt(); x += 3) {
+      final y =
+          level + math.sin(x * 0.08 + t * math.pi * 4) * 5;
+      path.lineTo(x.toDouble(), y);
+    }
+    path
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.lerp(water, Colors.white, 0.25)!,
+            water,
+            Color.lerp(water, Colors.black, 0.35)!,
+          ],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
   @override
   bool shouldRepaint(covariant _FxPainter old) =>
       old.t != t || old.id != id || old.colors != colors;
+}
+
+/// Paleta de 37 colores del fuego de Doom, de negro a blanco.
+const _doomPalette = <Color>[
+  Color(0xFF070707),
+  Color(0xFF1F0707),
+  Color(0xFF2F0F07),
+  Color(0xFF470F07),
+  Color(0xFF571707),
+  Color(0xFF671F07),
+  Color(0xFF771F07),
+  Color(0xFF8F2707),
+  Color(0xFF9F2F07),
+  Color(0xFFAF3F07),
+  Color(0xFFBF4707),
+  Color(0xFFC74707),
+  Color(0xFFDF4F07),
+  Color(0xFFDF5707),
+  Color(0xFFDF5707),
+  Color(0xFFD75F07),
+  Color(0xFFD75F07),
+  Color(0xFFD7670F),
+  Color(0xFFCF6F0F),
+  Color(0xFFCF770F),
+  Color(0xFFCF7F0F),
+  Color(0xFFCF8717),
+  Color(0xFFC78717),
+  Color(0xFFC78F17),
+  Color(0xFFC7971F),
+  Color(0xFFBF9F1F),
+  Color(0xFFBF9F1F),
+  Color(0xFFBFA727),
+  Color(0xFFBFA727),
+  Color(0xFFBFAF2F),
+  Color(0xFFB7AF2F),
+  Color(0xFFB7B72F),
+  Color(0xFFB7B737),
+  Color(0xFFCFCF6F),
+  Color(0xFFDFDF9F),
+  Color(0xFFEFEFC7),
+  Color(0xFFFFFFFF),
+];
+
+/// El calor nace en la fila de abajo y cada cuadro sube un pixel, con viento y pérdida.
+class _DoomFire {
+  _DoomFire();
+
+  static final shared = _DoomFire();
+
+  final _rng = math.Random(4);
+  Uint8List heat = Uint8List(0);
+  int cols = 0, rows = 0;
+  double _lastT = -1, _acc = 0;
+
+  void ensure(int nextCols, int nextRows) {
+    if (cols == nextCols && rows == nextRows && heat.isNotEmpty) return;
+    cols = nextCols;
+    rows = nextRows;
+    heat = Uint8List(cols * rows);
+    for (var x = 0; x < cols; x++) {
+      heat[(rows - 1) * cols + x] = 36;
+    }
+    for (var i = 0; i < rows * 2 + 16; i++) _step();
+    _lastT = -1;
+    _acc = 0;
+  }
+
+  void advance(double t) {
+    if (_lastT < 0) {
+      _lastT = t;
+      return;
+    }
+    var dt = t - _lastT;
+    if (dt < 0) dt += 1;
+    _lastT = t;
+    _acc += dt * 100;
+    var steps = 0;
+    while (_acc >= 1 && steps < 4) {
+      _step();
+      _acc -= 1;
+      steps++;
+    }
+    if (_acc > 2) _acc = 0;
+  }
+
+  void _step() {
+    final w = cols;
+    for (var x = 0; x < w; x++) {
+      heat[(rows - 1) * w + x] = 36;
+    }
+    for (var y = 1; y < rows; y++) {
+      for (var x = 0; x < w; x++) {
+        final src = y * w + x;
+        final pixel = heat[src];
+        if (pixel == 0) {
+          heat[src - w] = 0;
+          continue;
+        }
+        final wind = _rng.nextInt(4);
+        var dstX = x - wind + 1;
+        if (dstX < 0) dstX = 0;
+        if (dstX >= w) dstX = w - 1;
+        final decay = pixel - (wind & 1);
+        heat[(y - 1) * w + dstX] = decay < 0 ? 0 : decay;
+      }
+    }
+  }
 }
 
 /// Mini chip de selección.

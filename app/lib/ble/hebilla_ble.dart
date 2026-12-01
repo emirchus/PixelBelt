@@ -326,7 +326,7 @@ class HebillaBle extends ChangeNotifier {
   }
 
   /// Efecto animado generado en la placa. [color] solo lo usan algunos
-  /// (respiración, estrellas, lluvia). [save] false = vista previa (no se guarda).
+  /// (respiración, estrellas, lluvia, marea). [save] false = vista previa (no se guarda).
   Future<bool> startEffect(
     String name, {
     int speed = 5,

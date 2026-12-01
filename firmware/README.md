@@ -33,7 +33,7 @@ También se puede abrir el emparejamiento con `{"c":"pair"}` y olvidar celulares
 
 ## Qué corre en la placa
 
-- Texto, color liso, brillo y efectos (`rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`).
+- Texto, color liso, brillo y efectos (`rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`, `lava`, `aurora`, `pulse`, `radar`, `kaleido`, `worms`, `storm`, `tide`).
 - Imagen de 320×170 RGB565 y GIFs de hasta 60 cuadros de 160×85, dibujados al doble.
 - Juegos: snake, pong, dino y flappy. El celular solo manda teclas.
 - Dibujo en vivo y el marco del reproductor que arma la app.
