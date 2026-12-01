@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../audio/game_sfx.dart';
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
 
@@ -21,6 +22,9 @@ class _GamesTabState extends State<GamesTab>
   String? _playing;
   String? _starting;
   late final AnimationController _clock;
+  final _sfx = GameSfx();
+  var _hear = false;
+  var _prevScore = '0';
 
   HebillaBle get ble => widget.ble;
 
@@ -31,13 +35,38 @@ class _GamesTabState extends State<GamesTab>
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     )..repeat();
+    _prevScore = ble.score.value;
+    ble.score.addListener(_onScore);
+    ble.gameOver.addListener(_onOver);
+    _sfx.load();
   }
 
   @override
   void dispose() {
+    _hear = false;
+    ble.score.removeListener(_onScore);
+    ble.gameOver.removeListener(_onOver);
+    _sfx.dispose();
     _clock.dispose();
     if (_playing != null && ble.connected) ble.stopGame();
     super.dispose();
+  }
+
+  void _onScore() {
+    final now = ble.score.value;
+    final prev = _prevScore;
+    _prevScore = now;
+    if (!_hear || _playing == null) return;
+    final game = _playing!;
+    scheduleMicrotask(() {
+      if (!mounted || !_hear || _playing != game || ble.gameOver.value) return;
+      _sfx.onScore(game, prev, now);
+    });
+  }
+
+  void _onOver() {
+    if (!_hear || _playing == null || !ble.gameOver.value) return;
+    _sfx.onOver(_playing!, ble.score.value);
   }
 
   Future<void> _play(String game) async {
@@ -47,11 +76,15 @@ class _GamesTabState extends State<GamesTab>
       return;
     }
     HapticFeedback.selectionClick();
+    _hear = false;
     setState(() => _starting = game);
     final ok = await ble.startGame(game);
     if (!mounted) return;
+    _prevScore = ble.score.value;
     if (ok) {
       _clock.stop();
+      _hear = true;
+      _sfx.begin();
       setState(() {
         _starting = null;
         _playing = game;
@@ -63,6 +96,7 @@ class _GamesTabState extends State<GamesTab>
   }
 
   Future<void> _exit() async {
+    _hear = false;
     await ble.stopGame();
     if (!mounted) return;
     _clock.repeat();
@@ -159,7 +193,14 @@ class _GamesTabState extends State<GamesTab>
               ),
             ),
             const SizedBox(height: 12),
-            Expanded(child: _Controls(game: g, over: over, onKey: ble.sendKey)),
+            Expanded(
+              child: _Controls(
+                game: g,
+                over: over,
+                onKey: ble.sendKey,
+                onPress: (key) => _sfx.press(g.id, key, over: over),
+              ),
+            ),
           ],
         ),
       ),
@@ -499,11 +540,13 @@ class _Controls extends StatelessWidget {
     required this.game,
     required this.over,
     required this.onKey,
+    required this.onPress,
   });
 
   final _Game game;
   final bool over;
   final void Function(int key) onKey;
+  final void Function(int key) onPress;
 
   @override
   Widget build(BuildContext context) {
@@ -511,7 +554,10 @@ class _Controls extends StatelessWidget {
       'dino' || 'flappy' => _JumpPad(
         label: over ? 'REINTENTAR' : (game.id == 'dino' ? 'SALTAR' : 'ALETEAR'),
         hint: over ? 'tocá de nuevo' : 'tocá en cualquier parte',
-        onDown: () => onKey(5),
+        onDown: () {
+          onPress(5);
+          onKey(5);
+        },
       ),
       'pong' => Column(
         children: [
@@ -520,6 +566,7 @@ class _Controls extends StatelessWidget {
               arrow: _Dir.up,
               label: 'ARRIBA',
               onDown: () => onKey(1),
+              onPress: () => onPress(1),
               repeat: true,
             ),
           ),
@@ -529,6 +576,7 @@ class _Controls extends StatelessWidget {
               arrow: _Dir.down,
               label: 'ABAJO',
               onDown: () => onKey(2),
+              onPress: () => onPress(2),
               repeat: true,
             ),
           ),
@@ -539,6 +587,7 @@ class _Controls extends StatelessWidget {
               label: over ? 'REVANCHA' : 'A',
               primary: over,
               onDown: () => onKey(5),
+              onPress: () => onPress(5),
             ),
           ),
         ],
@@ -558,13 +607,14 @@ class _Controls extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _DPad(onKey: onKey, size: s),
+                  _DPad(onKey: onKey, onPress: onPress, size: s),
                   _PadButton(
                     label: 'A',
                     size: a,
                     circle: true,
                     primary: over,
                     onDown: () => onKey(5),
+                    onPress: () => onPress(5),
                   ),
                 ],
               ),
@@ -577,8 +627,9 @@ class _Controls extends StatelessWidget {
 }
 
 class _DPad extends StatelessWidget {
-  const _DPad({required this.onKey, this.size = 60});
+  const _DPad({required this.onKey, required this.onPress, this.size = 60});
   final void Function(int) onKey;
+  final void Function(int) onPress;
   final double size;
 
   @override
@@ -589,6 +640,7 @@ class _DPad extends StatelessWidget {
       arrow: dir,
       size: s,
       onDown: () => onKey(k),
+      onPress: () => onPress(k),
       repeat: true,
     );
     return SizedBox(
@@ -613,6 +665,7 @@ class _PadButton extends StatefulWidget {
     this.label,
     this.size,
     required this.onDown,
+    this.onPress,
     this.repeat = false,
     this.circle = false,
     this.primary = false,
@@ -623,6 +676,7 @@ class _PadButton extends StatefulWidget {
   final String? label;
   final double? size;
   final VoidCallback onDown;
+  final VoidCallback? onPress;
 
   @override
   State<_PadButton> createState() => _PadButtonState();
@@ -634,6 +688,7 @@ class _PadButtonState extends State<_PadButton> {
 
   void _press() {
     HapticFeedback.lightImpact();
+    widget.onPress?.call();
     widget.onDown();
     setState(() => _down = true);
     if (widget.repeat) {
