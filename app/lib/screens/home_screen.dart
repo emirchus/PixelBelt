@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
@@ -12,6 +13,12 @@ import 'gif_tab.dart';
 import 'image_tab.dart';
 import 'text_tab.dart';
 
+class _Section {
+  const _Section(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -21,17 +28,26 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final ble = HebillaBle();
   int _tab = 0;
+  int _dir = 1;
 
   // Futuros scopes: aparecen deshabilitados hasta implementarlos.
   static const _tabs = [
-    'Texto',
-    'Imagen',
-    'GIF',
-    'Dibujo',
-    'Juegos',
-    'Música',
-    'Efectos',
+    _Section('Texto', Icons.text_fields),
+    _Section('Imagen', Icons.image_outlined),
+    _Section('GIF', Icons.gif),
+    _Section('Dibujo', Icons.brush_outlined),
+    _Section('Juegos', Icons.sports_esports_outlined),
+    _Section('Música', Icons.music_note_outlined),
+    _Section('Efectos', Icons.auto_awesome_outlined),
   ];
+
+  void _selectTab(int i) {
+    if (i == _tab) return;
+    setState(() {
+      _dir = i >= _tab ? 1 : -1;
+      _tab = i;
+    });
+  }
 
   @override
   void initState() {
@@ -68,43 +84,63 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _connected() {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final page = switch (_tab) {
+      1 => ImageTab(
+        onSend: (d, p) => ble.sendImage(d, onProgress: p),
+        canSend: true,
+      ),
+      2 => GifTab(
+        onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
+        lastError: () => ble.lastError,
+        canSend: true,
+      ),
+      3 => DrawTab(
+        onSend: (d, p) => ble.sendImage(d, onProgress: p),
+        canSend: true,
+        ble: ble,
+      ),
+      4 => GamesTab(ble: ble),
+      5 => MusicTab(ble: ble),
+      6 => EffectsTab(ble: ble),
+      _ => TextTab(
+        onSend: ble.send,
+        onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
+        canSend: true,
+      ),
+    };
+
     return Column(
       children: [
         _Header(ble: ble),
-        _TabBar(
+        _SectionTabs(
           tabs: _tabs,
           index: _tab,
           enabled: const {0, 1, 2, 3, 4, 5, 6},
-          onTap: (i) => setState(() => _tab = i),
+          onTap: _selectTab,
         ),
         const Divider(height: 1),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: switch (_tab) {
-              1 => ImageTab(
-                onSend: (d, p) => ble.sendImage(d, onProgress: p),
-                canSend: true,
+          child: ClipRect(
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(_tab),
+              tween: Tween(begin: reduce ? 1 : 0, end: 1),
+              duration: reduce
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: page,
               ),
-              2 => GifTab(
-                onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
-                lastError: () => ble.lastError,
-                canSend: true,
+              builder: (context, t, child) => Opacity(
+                opacity: t,
+                child: Transform.translate(
+                  offset: Offset((1 - t) * 16 * _dir, 0),
+                  child: child,
+                ),
               ),
-              3 => DrawTab(
-                onSend: (d, p) => ble.sendImage(d, onProgress: p),
-                canSend: true,
-                ble: ble,
-              ),
-              4 => GamesTab(ble: ble),
-              5 => MusicTab(ble: ble),
-              6 => EffectsTab(ble: ble),
-              _ => TextTab(
-                onSend: ble.send,
-                onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
-                canSend: true,
-              ),
-            },
+            ),
           ),
         ),
       ],
@@ -166,62 +202,211 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _TabBar extends StatelessWidget {
-  const _TabBar({
+class _SectionTabs extends StatefulWidget {
+  const _SectionTabs({
     required this.tabs,
     required this.index,
     required this.enabled,
     required this.onTap,
   });
-  final List<String> tabs;
+
+  final List<_Section> tabs;
   final int index;
   final Set<int> enabled;
   final ValueChanged<int> onTap;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 40,
-    child: ListView.builder(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      itemCount: tabs.length,
-      itemBuilder: (_, i) {
-        final on = enabled.contains(i);
-        final sel = i == index;
-        return GestureDetector(
-          onTap: on ? () => onTap(i) : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: sel ? V.cyan : Colors.transparent,
-                  width: 1.5,
+  State<_SectionTabs> createState() => _SectionTabsState();
+}
+
+class _SectionTabsState extends State<_SectionTabs> {
+  late final List<GlobalKey> _keys = List.generate(
+    widget.tabs.length,
+    (_) => GlobalKey(),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _reveal(animate: false),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _SectionTabs old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reveal(animate: true),
+      );
+    }
+  }
+
+  void _reveal({required bool animate}) {
+    final target = _keys[widget.index].currentContext;
+    if (target == null || !target.mounted) return;
+    final reduce = MediaQuery.disableAnimationsOf(target);
+    Scrollable.ensureVisible(
+      target,
+      alignment: 0.5,
+      duration: animate && !reduce
+          ? const Duration(milliseconds: 280)
+          : Duration.zero,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: 'Secciones',
+      child: SizedBox(
+        height: 52,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            for (var i = 0; i < widget.tabs.length; i++)
+              _SectionChip(
+                key: _keys[i],
+                section: widget.tabs[i],
+                selected: i == widget.index,
+                enabled: widget.enabled.contains(i),
+                onTap: () => widget.onTap(i),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionChip extends StatefulWidget {
+  const _SectionChip({
+    super.key,
+    required this.section,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final _Section section;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_SectionChip> createState() => _SectionChipState();
+}
+
+class _SectionChipState extends State<_SectionChip> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (!widget.enabled || _pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final duration = reduce ? Duration.zero : const Duration(milliseconds: 180);
+    final color = !widget.enabled
+        ? V.dim
+        : widget.selected
+        ? V.cyan
+        : V.muted;
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      enabled: widget.enabled,
+      excludeSemantics: true,
+      label: widget.enabled
+          ? widget.section.label
+          : '${widget.section.label}, disponible pronto',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: widget.enabled ? (_) => _setPressed(true) : null,
+        onTapUp: widget.enabled ? (_) => _setPressed(false) : null,
+        onTapCancel: widget.enabled ? () => _setPressed(false) : null,
+        onTap: widget.enabled
+            ? () {
+                HapticFeedback.selectionClick();
+                widget.onTap();
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: AnimatedScale(
+            scale: _pressed && !reduce ? 0.96 : 1,
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            child: AnimatedContainer(
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: widget.selected
+                    ? const Color(0x243AD4FF)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: widget.selected ? V.cyan : Colors.transparent,
+                ),
+              ),
+              child: AnimatedDefaultTextStyle(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                style: TextStyle(
+                  fontFamily: 'Silkscreen',
+                  fontSize: 13,
+                  fontWeight: widget.selected
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                  color: color,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _StyleIcon(widget.section.icon),
+                    const SizedBox(width: 6),
+                    Text(widget.section.label),
+                    if (!widget.enabled) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        'pronto',
+                        style: TextStyle(
+                          fontFamily: 'Silkscreen',
+                          fontSize: 10,
+                          color: V.dim,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-            child: Row(
-              children: [
-                Text(
-                  tabs[i],
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: !on ? V.dim : (sel ? V.cyan : V.muted),
-                  ),
-                ),
-                if (!on) ...[
-                  const SizedBox(width: 6),
-                  const Text(
-                    'pronto',
-                    style: TextStyle(fontSize: 10, color: V.dim),
-                  ),
-                ],
-              ],
-            ),
           ),
-        );
-      },
-    ),
-  );
+        ),
+      ),
+    );
+  }
+}
+
+class _StyleIcon extends StatelessWidget {
+  const _StyleIcon(this.icon);
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Icon(
+      icon,
+      size: 15,
+      color: DefaultTextStyle.of(context).style.color,
+    );
+  }
 }
