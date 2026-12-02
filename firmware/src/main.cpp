@@ -17,6 +17,7 @@
 
 #define PIN_POWER_ON 15  // habilita el display/periféricos con batería
 #define PIN_BL 38
+#define PIN_BAT 4        // divisor 100k/100k de la T-Display-S3; el pin ve Vbat/2
 
 static const char* SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 static const char* CMD_UUID     = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
@@ -257,6 +258,28 @@ void loadState() {
 }
 
 // ---------- animaciones ----------
+
+// shortcut: curva fija de LiPo 1S, calibrar con una medición real si el porcentaje miente.
+int batteryPercent(int mv) {
+  const int v[] = {3300, 3500, 3650, 3750, 3850, 3950, 4050, 4200};
+  const int p[] = {0, 10, 25, 40, 55, 70, 85, 100};
+  if (mv <= v[0]) return 0;
+  if (mv >= v[7]) return 100;
+  for (int i = 0; i < 7; i++) {
+    if (mv <= v[i + 1]) {
+      return p[i] + (mv - v[i]) * (p[i + 1] - p[i]) / (v[i + 1] - v[i]);
+    }
+  }
+  return 100;
+}
+
+int batteryMilliVolts() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_BAT);
+  return (int)(sum / 16) * 2;
+}
+
+int batPct = -1;
 
 void ack(const String& msg) {
   if (!stateChar) return;
@@ -1705,7 +1728,8 @@ void setupBle() {
 
   stateChar = svc->createCharacteristic(
       STATE_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_AUTHEN | NIMBLE_PROPERTY::NOTIFY);
-  String init = "{\"ok\":1,\"b\":" + String(st.bright) + "}";
+  batPct = batteryPercent(batteryMilliVolts());
+  String init = "{\"ok\":1,\"b\":" + String(st.bright) + ",\"bat\":" + String(batPct) + "}";
   stateChar->setValue((const uint8_t*)init.c_str(), init.length());
 
   svc->start();
@@ -1750,6 +1774,17 @@ void setup() {
   render();
 }
 
+void publishBattery(bool force) {
+  int pct = batteryPercent(batteryMilliVolts());
+  if (!force && batPct >= 0 && abs(pct - batPct) < 2) return;
+  batPct = pct;
+  if (!stateChar || !linkAuthed) return;
+  char buf[24];
+  int n = snprintf(buf, sizeof(buf), "{\"bat\":%d}", pct);
+  stateChar->setValue((const uint8_t*)buf, n);
+  stateChar->notify();
+}
+
 void loop() {
   // BOOT 2 s = abrir emparejamiento · KEY 5 s = olvidar todos los celus
   static uint32_t b1At = 0, b2At = 0;
@@ -1790,5 +1825,21 @@ void loop() {
   }
   animTick();
   gifTick();
+
+  // La app se suscribe justo después de autenticarse: el primer aviso espera 1,5 s.
+  static bool wasAuthed = false, batForce = false;
+  static uint32_t nextBat = 0;
+  if (!linkAuthed) wasAuthed = false;
+  else if (!wasAuthed) {
+    wasAuthed = true;
+    batForce = true;
+    nextBat = millis() + 1500;
+  }
+  if (linkAuthed && (int32_t)(millis() - nextBat) >= 0) {
+    publishBattery(batForce);
+    batForce = false;
+    nextBat = millis() + 30000;
+  }
+
   delay(1);
 }

@@ -55,6 +55,11 @@ ThemeData pixelTheme() {
     primaryTextTheme: text,
     iconTheme: const IconThemeData(color: V.text),
     dividerColor: V.border,
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: V.surface,
+      dragHandleColor: V.borderHi,
+      dragHandleSize: Size(36, 4),
+    ),
     dividerTheme: const DividerThemeData(
       color: V.border,
       thickness: 1,

@@ -57,7 +57,7 @@ El juego corre en la placa; el celu solo manda teclas.
 Al encender, la placa restaura lo último mostrado: texto/color/brillo (NVS), imagen (`/img.bin`) o GIF (`/anim.bin`).
 
 ## Brillo
-`{"c":"bright","v":10-255}` cambia el brillo sin redibujar y lo guarda. Con `"p":1` es vista previa: se aplica pero no se guarda (para arrastrar el slider). `STATE` (read) incluye `{"ok":1,"b":<brillo>}` al arrancar.
+`{"c":"bright","v":10-255}` cambia el brillo sin redibujar y lo guarda. Con `"p":1` es vista previa: se aplica pero no se guarda (para arrastrar el slider). `STATE` (read) incluye `{"ok":1,"b":<brillo>,"bat":<0-100>}` al arrancar. Después, con la conexión autenticada, notifica `{"bat":<0-100>}` cada 30 s si el porcentaje cambió. Es una curva fija de LiPo (3,30 V–4,20 V) leída en GPIO4; no indica si está cargando.
 
 ## Dibujo en vivo
 `{"c":"game","n":"draw"}` entra al modo (pantalla negra, no se persiste); `{"c":"game","n":"off"}` sale. Characteristic `DRAW` (write sin respuesta): `6e400007-b5a3-f393-e0a9-e50e24dcca9e`.

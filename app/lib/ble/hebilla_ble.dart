@@ -36,6 +36,9 @@ class HebillaBle extends ChangeNotifier {
 
   /// Brillo actual de la pantalla (10..255). Se lee al conectar.
   final brightness = ValueNotifier<int>(200);
+
+  /// Porcentaje de batería (0–100). Null hasta que la placa lo informa.
+  final battery = ValueNotifier<int?>(null);
   StreamSubscription<List<int>>? _ackSub;
   final _acks = StreamController<String>.broadcast();
   String? error;
@@ -170,8 +173,7 @@ class HebillaBle extends ChangeNotifier {
         _input = ch(inputUuid);
         _draw = ch(drawUuid);
         try {
-          final j = jsonDecode(utf8.decode(await _state!.read()));
-          if (j is Map && j['b'] is int) brightness.value = j['b'] as int;
+          _applyState(utf8.decode(await _state!.read()));
         } catch (e) {
           // La lectura exige autenticación: si falla, el emparejamiento no sirve.
           if (attempt == 0 && Platform.isAndroid) rethrow;
@@ -181,6 +183,7 @@ class HebillaBle extends ChangeNotifier {
         _ackSub = _state!.onValueReceived.listen((v) {
           final m = utf8.decode(v, allowMalformed: true);
           _handleGame(m);
+          _applyState(m);
           _acks.add(m);
         });
         return;
@@ -242,6 +245,7 @@ class HebillaBle extends ChangeNotifier {
     _draw = null;
     _ackSub?.cancel();
     _ackSub = null;
+    battery.value = null;
     state = LinkState.disconnected;
     notifyListeners();
     // Si se cortó solo (fuera de alcance, apagada…), vuelve a conectarse.
@@ -314,6 +318,16 @@ class HebillaBle extends ChangeNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  void _applyState(String m) {
+    if (!m.startsWith('{')) return;
+    try {
+      final j = jsonDecode(m);
+      if (j is! Map) return;
+      if (j['b'] is int) brightness.value = j['b'] as int;
+      if (j['bat'] is int) battery.value = (j['bat'] as int).clamp(0, 100);
+    } catch (_) {}
   }
 
   // Avisos del juego: "s<puntos>" mientras juega, "o<puntos>" al perder.
@@ -514,6 +528,7 @@ class HebillaBle extends ChangeNotifier {
   void dispose() {
     score.dispose();
     brightness.dispose();
+    battery.dispose();
     gameOver.dispose();
     _ackSub?.cancel();
     _acks.close();

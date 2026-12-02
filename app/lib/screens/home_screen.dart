@@ -163,6 +163,11 @@ class _Header extends StatelessWidget {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
           const Spacer(),
+          ValueListenableBuilder<int?>(
+            valueListenable: ble.battery,
+            builder: (context, pct, _) =>
+                pct == null ? const SizedBox.shrink() : _BatteryIndicator(pct),
+          ),
           IconButton(
             tooltip: 'Brillo',
             onPressed: () => showBrightnessSheet(context, ble),
@@ -197,6 +202,56 @@ class _Header extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BatteryIndicator extends StatelessWidget {
+  const _BatteryIndicator(this.pct);
+  final int pct;
+
+  @override
+  Widget build(BuildContext context) {
+    final bars = pct >= 90
+        ? 6
+        : pct >= 75
+        ? 5
+        : pct >= 60
+        ? 4
+        : pct >= 45
+        ? 3
+        : pct >= 30
+        ? 2
+        : pct >= 15
+        ? 1
+        : 0;
+    const icons = [
+      Icons.battery_0_bar,
+      Icons.battery_1_bar,
+      Icons.battery_2_bar,
+      Icons.battery_3_bar,
+      Icons.battery_4_bar,
+      Icons.battery_5_bar,
+      Icons.battery_6_bar,
+    ];
+    final low = pct <= 15;
+    final color = low ? V.heart : V.muted;
+    return Semantics(
+      label: 'Batería $pct por ciento',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icons[bars], size: 20, color: color),
+            Text(
+              '$pct%',
+              style: TextStyle(fontSize: 12, color: color),
+            ),
+          ],
+        ),
       ),
     );
   }
