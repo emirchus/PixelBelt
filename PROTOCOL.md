@@ -17,27 +17,27 @@ Placa: LilyGo T-Display / T-Display-S3 · Transporte: BLE (GATT)
 | `bright` | `{"c":"bright","v":0-255}` | brillo |
 
 ## Etapa 2: imágenes
-La app deja la imagen en 320×170, RGB565 big-endian, byte alto primero (108 800 bytes) y la manda por la characteristic `IMG` (write sin respuesta): `6e400004-b5a3-f393-e0a9-e50e24dcca9e`.
+La app deja la imagen en 320×170 y la reduce a una paleta de 256 colores. Manda 54 912 bytes: la paleta (256 × RGB565 big-endian, byte alto primero = 512 bytes) y después un índice de paleta por pixel (54 400 bytes, fila por fila). Va por la characteristic `IMG` (write sin respuesta): `6e400004-b5a3-f393-e0a9-e50e24dcca9e`.
 
-Cada chunk: `[offset u32 LE][datos…]` (≤ MTU-3 bytes en total). El firmware copia los datos en su buffer en `offset`, sin estado de sesión. Al terminar, la app manda por `CMD`:
+Cada chunk: `[offset u32 LE][datos…]` (≤ MTU-3 bytes en total). El firmware copia los datos en su buffer en `offset`, sin estado de sesión, y arma la imagen con la paleta al dibujar. Al terminar, la app manda por `CMD`:
 
 | cmd | ejemplo | efecto |
 |---|---|---|
 | `img_show` | `{"c":"img_show"}` | dibuja el buffer en pantalla |
 
-La imagen no se guarda en flash todavía (se pierde al reiniciar).
+La imagen se guarda en `/img.bin` (54 912 bytes, el mismo formato). Un `/img.bin` de 108 800 bytes (RGB565 sin paleta, versión anterior) no se carga.
 
 ## Etapa 3: GIFs
-Cuadros de 160×85 RGB565 big-endian (27 200 B), hasta 60. Se guardan en LittleFS (`/anim.bin`) y el firmware los dibuja al doble. Characteristic `GIF` (write sin respuesta): `6e400005-b5a3-f393-e0a9-e50e24dcca9e`.
+Cuadros de 160×85, hasta 60, con una paleta de 256 colores compartida por todos (RGB565 big-endian, 512 B). Cada cuadro son 13 600 B: un índice de paleta por pixel. Se guardan en LittleFS (`/anim.bin`: `[count u16][delay u16 × count][paleta 512 B][cuadros]`) y el firmware los dibuja al doble. Un `/anim.bin` de la versión anterior (cuadros RGB565 de 27 200 B) no se reproduce. Characteristic `GIF` (write sin respuesta): `6e400005-b5a3-f393-e0a9-e50e24dcca9e`.
 
 | paquete | formato |
 |---|---|
 | `01` BEGIN | `[01][count u16][delay_ms u16 × count]` |
 | `02` DATA | `[02][offset u16][bytes]` (offset dentro del cuadro) |
-| `03` FRAME_END | `[03][idx u16]` → el firmware escribe el cuadro a flash |
+| `03` FRAME_END | `[03][idx u16]` → el firmware escribe el cuadro a flash. `idx` = `0xFFFF` es la paleta (512 B): va después de BEGIN y antes del primer cuadro |
 | `04` PLAY | `[04]` → cierra el archivo y empieza a reproducir |
 
-Control de flujo: el firmware responde por `STATE` (notify) con texto: `begin`, `f<idx>` tras cada cuadro, `ok` tras PLAY, o `err`. La app espera cada ack antes de seguir.
+Control de flujo: el firmware responde por `STATE` (notify) con texto: `begin`, `pal` tras la paleta, `f<idx>` tras cada cuadro, `ok` tras PLAY, o `err`. La app espera cada ack antes de seguir.
 
 ## Pasos
 1. ✅ Scaffold Flutter (`app/`) + este protocolo
@@ -50,7 +50,11 @@ El juego corre en la placa; el celu solo manda teclas.
 
 - `CMD`: `{"c":"game","n":"snake"}` inicia; `{"c":"game","n":"off"}` sale y vuelve a lo que se mostraba antes (los juegos no se guardan para el autoarranque).
 - Characteristic `INPUT` (write sin respuesta): `6e400006-b5a3-f393-e0a9-e50e24dcca9e`. Cada byte es una tecla: `1` arriba, `2` abajo, `3` izquierda, `4` derecha, `5` A, `6` B. DOOM además usa `7` Enter y `8` Menú. No hay byte de soltar: la app repite la tecla mientras se mantiene.
-- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea), `doom` (el motor corre en la placa, mudo; hace falta `/doom1.wad` en LittleFS).
+- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea), `doom` (el motor corre en la placa; hace falta `/doom1.wad` en LittleFS).
+- DOOM en la hebilla muestra solo la vista 3D. La barra de estado y los efectos van por `DOOM` (notify): `6e400008-b5a3-f393-e0a9-e50e24dcca9e`.
+  - `A1` + PCM 8 bits sin signo, 11025 Hz, mono (128 = silencio). Solo se manda cuando suena algo.
+  - `B1` + índice inicial (1 byte) + colores RGB565 little-endian.
+  - `B0` + offset u16 LE + largo total u16 LE + bytes RLE de la barra (320×32 índices). Cada par del RLE es `[cantidad 1–255][índice]`.
 - `STATE` (notify): `s<puntos>` al sumar (Pong: `s<vos>:<máquina>`), `o<puntos>` al terminar.
 
 ## Autoarranque

@@ -15,8 +15,8 @@ PixelBelt se reconecta sola a la última placa y pide emparejamiento BLE (passke
 | Pestaña | Qué manda a la placa |
 |---|---|
 | Texto | Texto con color, fondo y tamaño |
-| Imagen | Foto recortada a 320×170 (RGB565) |
-| GIF | Animación de hasta 60 cuadros, guardada en la placa |
+| Imagen | Foto recortada a 320×170, en 256 colores |
+| GIF | Animación de hasta 60 cuadros en 256 colores, guardada en la placa |
 | Dibujo | Trazo en vivo; se puede dejar fijo como imagen |
 | Juegos | Snake, Pong, Dino, Flappy y Doom (el juego corre en la placa) |
 | Música | Lo que suena en el celular, como un reproductor |

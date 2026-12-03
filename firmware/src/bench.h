@@ -53,12 +53,14 @@ static void benchSerial() {
     char c = Serial.read();
     if (c == 'P') {
       for (int i = 0; i < bmC; i++) Serial.printf("B %-14s %8u us  (+%u)\n", bmN[i], bmT[i], i ? bmT[i] - bmT[i - 1] : 0);
-      Serial.printf("B heap=%u psram=%u\n", ESP.getFreeHeap(), ESP.getFreePsram());
+      Serial.printf("B heap=%u maxblk=%u psram=%u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getFreePsram());
       Serial.println("B end");
     } else if (c == 'R') {
       ESP.restart();
     } else if (c == 'I') {
-      for (int y = 0; y < IMG_H; y++) for (int x = 0; x < IMG_W; x++) imgBuf[y * IMG_W + x] = (x * 31 / IMG_W) << 11 | (y * 63 / IMG_H) << 5 | 7;
+      uint16_t* pal = (uint16_t*)imgBuf;
+      for (int i = 0; i < 256; i++) pal[i] = (i >> 3) << 11 | (i >> 2) << 5 | (255 - i) >> 3;
+      for (int y = 0; y < IMG_H; y++) for (int x = 0; x < IMG_W; x++) imgBuf[PAL_BYTES + y * IMG_W + x] = (x + y) & 255;
       uint32_t t = esp_timer_get_time(); saveImage();
       Serial.printf("B saveImage_us=%u\n", (uint32_t)esp_timer_get_time() - t);
       st.mode = MODE_IMAGE; saveState(); Serial.println("B seeded image");
@@ -68,12 +70,39 @@ static void benchSerial() {
       LittleFS.remove("/anim.bin");
       File w = LittleFS.open("/anim.bin", "w");
       w.write((uint8_t*)&n, 2); w.write((uint8_t*)d, n * 2);
+      uint16_t pal[256];
+      for (int i = 0; i < 256; i++) pal[i] = (i >> 3) << 11 | (i >> 2) << 5 | (255 - i) >> 3;
+      w.write((uint8_t*)pal, PAL_BYTES);
       for (int i = 0; i < n; i++) {
-        for (int k = 0; k < GF_W * GF_H; k++) ((uint16_t*)gifStage)[k] = ((k % GF_W + i * 4) & 31) << 11 | (k / GF_W) << 5;
+        for (int k = 0; k < GF_W * GF_H; k++) gifStage[k] = (k % GF_W + i * 4 + k / GF_W) & 255;
         w.write(gifStage, GF_BYTES);
       }
       w.close();
       gifStart(); saveState(); Serial.println("B seeded gif");
+    } else if (c == 'U') {  // 'U' tipo(g/i/c) len(u16 LE) datos: inyecta un paquete como si llegara por BLE
+      uint8_t h[3];
+      Serial.readBytes(h, 3);
+      static uint8_t pk[513];
+      uint16_t n = h[1] | (h[2] << 8);
+      if (n > sizeof(pk) - 1) n = sizeof(pk) - 1;
+      Serial.readBytes(pk, n);
+      if (h[0] == 'g') gifPacket(pk, n);
+      else if (h[0] == 'i') imgChunk(pk, n);
+      else if (h[0] == 'k') { for (int i = 0; i < n; i++) pushKey(pk[i]); }
+      else if (h[0] == 'c') { pk[n] = 0; cmdPush((const char*)pk, n); }
+      Serial.println("B k");  // el serial USB solo guarda 256 B: el cliente espera esto antes del siguiente paquete
+    } else if (c == 'S') {  // sumas para comparar con lo que se mandó
+      uint32_t a = 0, b = 0;
+      for (int i = 0; i < IMG_BYTES; i++) a += imgBuf[i] * (i % 251 + 1);
+      File f = LittleFS.open("/img.bin", "r");
+      size_t fs = f ? f.size() : 0;
+      if (f) { for (int i = 0; i < IMG_BYTES && f.available(); i++) b += f.read() * (i % 251 + 1); f.close(); }
+      File wad = LittleFS.open("/doom1.wad", "r");
+      Serial.printf("B wad_size=%u fs_free=%u\n", wad ? (unsigned)wad.size() : 0u, (unsigned)(LittleFS.totalBytes() - LittleFS.usedBytes()));
+      if (wad) wad.close();
+      File g = LittleFS.open("/anim.bin", "r");
+      Serial.printf("B status img_ram=%u img_file=%u img_file_size=%u anim_size=%u mode=%d gif_count=%u\n", a, b, (unsigned)fs, g ? (unsigned)g.size() : 0u, (int)st.mode, pCount);
+      if (g) g.close();
     } else if (c == 'M') {
       benchRun();
     }

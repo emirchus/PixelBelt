@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../audio/doom_speaker.dart';
 import '../audio/game_sfx.dart';
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
@@ -23,6 +24,7 @@ class _GamesTabState extends State<GamesTab>
   String? _starting;
   late final AnimationController _clock;
   final _sfx = GameSfx();
+  final _doomAudio = DoomSpeaker();
   var _hear = false;
   var _prevScore = '0';
 
@@ -49,6 +51,8 @@ class _GamesTabState extends State<GamesTab>
     _sfx.dispose();
     _clock.dispose();
     if (_playing != null && ble.connected) ble.stopGame();
+    ble.onDoomPcm = null;
+    _doomAudio.stop();
     super.dispose();
   }
 
@@ -78,6 +82,11 @@ class _GamesTabState extends State<GamesTab>
     HapticFeedback.selectionClick();
     _hear = false;
     setState(() => _starting = game);
+    if (game == 'doom') {
+      ble.doomHud.value = null;
+      ble.onDoomPcm = _doomAudio.push;
+      await _doomAudio.start();
+    }
     final ok = await ble.startGame(game);
     if (!mounted) return;
     _prevScore = ble.score.value;
@@ -90,6 +99,10 @@ class _GamesTabState extends State<GamesTab>
         _playing = game;
       });
     } else {
+      if (game == 'doom') {
+        ble.onDoomPcm = null;
+        await _doomAudio.stop();
+      }
       setState(() => _starting = null);
       _toast('No se pudo iniciar');
     }
@@ -97,6 +110,9 @@ class _GamesTabState extends State<GamesTab>
 
   Future<void> _exit() async {
     _hear = false;
+    ble.onDoomPcm = null;
+    await _doomAudio.stop();
+    ble.doomHud.value = null;
     await ble.stopGame();
     if (!mounted) return;
     _clock.repeat();
@@ -169,7 +185,23 @@ class _GamesTabState extends State<GamesTab>
               ],
             ),
             const SizedBox(height: 14),
-            if (g.id == 'doom')
+            if (g.id == 'doom') ...[
+              ValueListenableBuilder<DoomHud?>(
+                valueListenable: ble.doomHud,
+                builder: (_, hud, _) => AspectRatio(
+                  aspectRatio: 320 / 32,
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(color: Color(0xFF000000)),
+                    child: hud == null
+                        ? const SizedBox.expand()
+                        : CustomPaint(
+                            painter: _DoomHudPainter(hud),
+                            size: Size.infinite,
+                          ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
               Text(
                 g.hint,
                 textAlign: TextAlign.center,
@@ -178,7 +210,8 @@ class _GamesTabState extends State<GamesTab>
                   height: 1.35,
                   color: V.muted,
                 ),
-              )
+              ),
+            ]
             else
               ValueListenableBuilder<String>(
                 valueListenable: ble.score,
@@ -282,7 +315,7 @@ final _games = <_Game>[
     id: 'doom',
     title: 'Doom',
     blurb: 'En la hebilla',
-    hint: 'Arriba avanza, los costados giran. Mantené disparo y usar.',
+    hint: 'La barra queda acá. Arriba avanza, los costados giran.',
     overHint: '',
     accent: V.heart,
     paint: _paintDoom,
@@ -1099,6 +1132,39 @@ void _paintDino(Canvas canvas, Size size, double t) {
     'c': V.cyan,
     'g': V.borderHi,
   });
+}
+
+class _DoomHudPainter extends CustomPainter {
+  _DoomHudPainter(this.hud);
+  final DoomHud hud;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final px = size.width / 320;
+    final py = size.height / 32;
+    final p = Paint()..isAntiAlias = false;
+    final idx = hud.indices;
+    final pal = hud.palette;
+    for (var y = 0; y < 32; y++) {
+      var x = 0;
+      while (x < 320) {
+        final v = idx[y * 320 + x];
+        var x2 = x + 1;
+        while (x2 < 320 && idx[y * 320 + x2] == v) {
+          x2++;
+        }
+        p.color = Color(pal[v]);
+        canvas.drawRect(
+          Rect.fromLTWH(x * px, y * py, (x2 - x) * px + 0.4, py + 0.4),
+          p,
+        );
+        x = x2;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DoomHudPainter old) => old.hud != hud;
 }
 
 void _paintDoom(Canvas canvas, Size size, double t) {

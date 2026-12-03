@@ -33,8 +33,8 @@ def boot_marks(s):
     # Pide las marcas hasta que la placa responda (acaba de arrancar).
     end = time.time() + 15
     while time.time() < end:
-        out = ask(s, 'P', 'end', 1.5)
-        if out and 'end' in out[-1]:
+        out = ask(s, 'P', 'heap=', 1.5)
+        if out and 'heap=' in out[-1]:
             return out
     return ['no response']
 
@@ -61,4 +61,5 @@ def main():
             print('\n'.join(boot_marks(s)))
 
 
-main()
+if __name__ == '__main__':
+    main()

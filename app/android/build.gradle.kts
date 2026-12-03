@@ -1,3 +1,5 @@
+import com.android.build.gradle.BaseExtension
+
 allprojects {
     repositories {
         google()
@@ -17,6 +19,29 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+}
+
+// flutter_pcm_sound (y plugins viejos) fijan compileSdk 33; AndroidX exige 34+.
+subprojects {
+    fun bumpCompileSdk() {
+        extensions.findByType(BaseExtension::class.java)?.let { androidExt ->
+            val current =
+                androidExt.compileSdkVersion
+                    ?.removePrefix("android-")
+                    ?.toIntOrNull()
+                    ?: 0
+            if (current < 36) {
+                androidExt.compileSdkVersion(36)
+            }
+        }
+    }
+
+    // evaluationDependsOn(":app") puede dejar el proyecto ya evaluado.
+    if (state.executed) {
+        bumpCompileSdk()
+    } else {
+        afterEvaluate { bumpCompileSdk() }
+    }
 }
 
 tasks.register<Delete>("clean") {

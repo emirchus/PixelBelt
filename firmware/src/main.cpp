@@ -38,13 +38,17 @@ static const char* IMG_UUID     = "6e400004-b5a3-f393-e0a9-e50e24dcca9e";
 static const char* INPUT_UUID   = "6e400006-b5a3-f393-e0a9-e50e24dcca9e";
 static const char* DRAW_UUID    = "6e400007-b5a3-f393-e0a9-e50e24dcca9e";
 static const char* GIF_UUID     = "6e400005-b5a3-f393-e0a9-e50e24dcca9e";
+static const char* DOOM_UUID    = "6e400008-b5a3-f393-e0a9-e50e24dcca9e";
 
-// Animaciones: cuadros de 160x85 RGB565 (big-endian) que se dibujan al doble.
+// Animaciones: cuadros de 160x85 con índices de una paleta de 256 colores (RGB565 big-endian)
+// compartida por todos los cuadros; se dibujan al doble.
 #define GF_W 160
 #define GF_H 85
-#define GF_BYTES (GF_W * GF_H * 2)
+#define GF_BYTES (GF_W * GF_H)   // un cuadro: 1 byte por pixel
+#define PAL_BYTES 512            // 256 colores x u16
 #define GIF_MAX 60
-uint8_t* gifStage = nullptr;               // un cuadro en RAM
+uint8_t* gifStage = nullptr;               // un cuadro en RAM (o la paleta mientras llega)
+uint16_t gifPal[256];
 volatile bool gBeginFlag = false, gPlayFlag = false;
 volatile int gFrameEnd = -1;
 uint16_t gCount = 0, gDelays[GIF_MAX];
@@ -56,8 +60,8 @@ uint32_t pNext = 0;
 
 #define IMG_W 320
 #define IMG_H 170
-#define IMG_BYTES (IMG_W * IMG_H * 2)
-uint16_t* imgBuf = nullptr;
+#define IMG_BYTES (PAL_BYTES + IMG_W * IMG_H)  // [paleta 256 x u16 BE][índices]
+uint8_t* imgBuf = nullptr;
 volatile uint32_t rxChunks = 0, rxBytes = 0, rxBad = 0;
 
 TFT_eSPI tft;
@@ -287,6 +291,18 @@ void textFxTick() {
   paintTextFx(buf, fg, bg, size, fx, false);
 }
 
+// Expande la imagen con paleta por franjas. Sin setSwapBytes: la paleta viene en RGB565 big-endian.
+void pushImg() {
+  const uint16_t* pal = (const uint16_t*)imgBuf;
+  const uint8_t* idx = imgBuf + PAL_BYTES;
+  static uint16_t band[IMG_W * 8];
+  for (int y = 0; y < IMG_H; y += 8) {
+    int n = min(8, IMG_H - y);
+    for (int i = 0; i < IMG_W * n; i++) band[i] = pal[idx[y * IMG_W + i]];
+    tft.pushImage(0, y, IMG_W, n, band);
+  }
+}
+
 void render() {
   State s;
   portENTER_CRITICAL(&mux);
@@ -297,7 +313,7 @@ void render() {
   setBrightness(s.bright);
   if (s.mode == MODE_GIF || s.mode == MODE_GAME) return;  // lo dibujan gifTick()/gameTick()
   if (s.mode == MODE_IMAGE && imgBuf) {
-    tft.pushImage(0, 0, IMG_W, IMG_H, imgBuf);  // sin setSwapBytes: la app manda RGB565 big-endian
+    pushImg();
     return;
   }
   tft.fillScreen(s.bg);
@@ -365,7 +381,7 @@ void saveState() {
 void saveImage() {
   File f = LittleFS.open("/img.bin", "w");
   if (!f) return;
-  f.write((uint8_t*)imgBuf, IMG_BYTES);
+  f.write(imgBuf, IMG_BYTES);
   f.close();
 }
 
@@ -389,7 +405,7 @@ void loadState() {
   if (s.mode == MODE_IMAGE) {
     File f = LittleFS.open("/img.bin", "r");
     if (imgBuf && f && f.size() == IMG_BYTES &&
-        f.read((uint8_t*)imgBuf, IMG_BYTES) == IMG_BYTES) {
+        f.read(imgBuf, IMG_BYTES) == IMG_BYTES) {
       // ok
     } else {
       s.mode = MODE_TEXT;
@@ -429,6 +445,9 @@ void ack(const String& msg) {
   stateChar->setValue((const uint8_t*)msg.c_str(), msg.length());
   stateChar->notify();
   DBG("ack '%s'\n", msg.c_str());
+#ifdef HEBILLA_BENCH
+  Serial.printf("B ack %s\n", msg.c_str());
+#endif
 }
 
 void gifStop() {
@@ -442,6 +461,9 @@ bool gifStart() {
   pFile.read((uint8_t*)&pCount, 2);
   if (pCount == 0 || pCount > GIF_MAX) { pFile.close(); return false; }
   pFile.read((uint8_t*)pDelays, pCount * 2);
+  pFile.read((uint8_t*)gifPal, PAL_BYTES);
+  // Un anim.bin con otro formato (cuadros RGB565 de antes) no se puede dibujar.
+  if (pFile.size() != 2 + 2 * pCount + PAL_BYTES + (uint32_t)pCount * GF_BYTES) { pFile.close(); return false; }
   pIdx = 0;
   pNext = 0;
   portENTER_CRITICAL(&mux);
@@ -453,13 +475,13 @@ bool gifStart() {
 void gifTick() {
   if (st.mode != MODE_GIF) { gifStop(); return; }
   if (!pFile || millis() < pNext) return;
-  uint32_t hdr = 2 + 2 * pCount;
+  uint32_t hdr = 2 + 2 * pCount + PAL_BYTES;
   pFile.seek(hdr + (uint32_t)pIdx * GF_BYTES);
   if (pFile.read(gifStage, GF_BYTES) != GF_BYTES) return;
   static uint16_t line[GF_W * 4];
-  const uint16_t* src = (const uint16_t*)gifStage;
+  const uint8_t* src = gifStage;
   for (int y = 0; y < GF_H; y++) {
-    for (int x = 0; x < GF_W; x++) line[2 * x] = line[2 * x + 1] = src[y * GF_W + x];
+    for (int x = 0; x < GF_W; x++) line[2 * x] = line[2 * x + 1] = gifPal[src[y * GF_W + x]];
     memcpy(line + GF_W * 2, line, GF_W * 4);
     tft.pushImage(0, 2 * y, GF_W * 2, 2, line);
   }
@@ -488,7 +510,10 @@ void gifProcess() {
   if (gFrameEnd >= 0) {
     int i = gFrameEnd;
     gFrameEnd = -1;
-    if (gWriting && gWrite.write(gifStage, GF_BYTES) == GF_BYTES) ack("f" + String(i));
+    if (i == 0xFFFF) {  // la paleta va antes que los cuadros
+      if (gWriting && gWrite.write(gifStage, PAL_BYTES) == PAL_BYTES) ack("pal");
+      else ack("err");
+    } else if (gWriting && gWrite.write(gifStage, GF_BYTES) == GF_BYTES) ack("f" + String(i));
     else ack("err");
   }
   if (gPlayFlag) {
@@ -1771,7 +1796,7 @@ void loadFx() {  // autoarranque del efecto
 void gameProcess() {
   if (imgBlit) {
     imgBlit = false;
-    if (imgBuf) tft.pushImage(0, 0, IMG_W, IMG_H, imgBuf);
+    if (imgBuf) pushImg();
   }
   if (gameReq) {
     int r = gameReq;
@@ -1883,65 +1908,76 @@ void applyCommand(const char* json) {
 
 // ---------- BLE ----------
 
+void cmdPush(const char* v, size_t n) {
+  if (n >= CQ_LEN) return;
+  portENTER_CRITICAL(&mux);
+  if (((cqH + 1) % CQ_N) == cqT) cqT = (cqT + 1) % CQ_N;  // llena: descarta el más viejo
+  memcpy(cmdQ[cqH], v, n);
+  cmdQ[cqH][n] = 0;
+  cqH = (cqH + 1) % CQ_N;
+  portEXIT_CRITICAL(&mux);  // se procesa en loop(), no en la tarea BLE
+}
+
 class CmdCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
     std::string v = c->getValue();
-    if (v.size() >= CQ_LEN) return;
-    portENTER_CRITICAL(&mux);
-    if (((cqH + 1) % CQ_N) == cqT) cqT = (cqT + 1) % CQ_N;  // llena: descarta el más viejo
-    memcpy(cmdQ[cqH], v.data(), v.size());
-    cmdQ[cqH][v.size()] = 0;
-    cqH = (cqH + 1) % CQ_N;
-    portEXIT_CRITICAL(&mux);  // se procesa en loop(), no en la tarea BLE
+    cmdPush(v.data(), v.size());
   }
 };
 
 // Chunk de imagen: [offset u32 LE][datos]. Se copia directo al buffer.
+void imgChunk(const uint8_t* d, size_t n) {
+  if (!imgBuf || n <= 4) { rxBad++; return; }
+  uint32_t off;
+  memcpy(&off, d, 4);
+  size_t len = n - 4;
+  if (off > IMG_BYTES || len > IMG_BYTES - off) { rxBad++; return; }
+  rxChunks++;
+  rxBytes += len;
+  memcpy(imgBuf + off, d + 4, len);
+}
+
 class ImgCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
     std::string v = c->getValue();
-    if (!imgBuf || v.size() <= 4) { rxBad++; return; }
-    uint32_t off;
-    memcpy(&off, v.data(), 4);
-    size_t len = v.size() - 4;
-    if (off > IMG_BYTES || len > IMG_BYTES - off) { rxBad++; return; }
-    rxChunks++;
-    rxBytes += len;
-    memcpy((uint8_t*)imgBuf + off, v.data() + 4, len);
+    imgChunk((const uint8_t*)v.data(), v.size());
   }
 };
 
 // Paquetes GIF: 01 BEGIN [count u16][delay u16 * count] | 02 DATA [off u16][bytes]
-//               03 FRAME_END [idx u16]                  | 04 PLAY
+//               03 FRAME_END [idx u16] (0xFFFF = paleta) | 04 PLAY
+void gifPacket(const uint8_t* d, size_t n) {
+  if (!n) return;
+  switch (d[0]) {
+    case 1:
+      if (n >= 3) {
+        uint16_t c = d[1] | (d[2] << 8);
+        if (c == 0 || c > GIF_MAX || n < (size_t)(3 + 2 * c)) return;
+        gCount = c;
+        memcpy(gDelays, d + 3, 2 * c);
+        gBeginFlag = true;
+      }
+      break;
+    case 2:
+      if (n > 3 && gifStage) {
+        uint16_t off = d[1] | (d[2] << 8);
+        size_t len = n - 3;
+        if (off + len <= GF_BYTES) memcpy(gifStage + off, d + 3, len);
+      }
+      break;
+    case 3:
+      if (n >= 3) gFrameEnd = d[1] | (d[2] << 8);
+      break;
+    case 4:
+      gPlayFlag = true;
+      break;
+  }
+}
+
 class GifCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
     std::string v = c->getValue();
-    if (v.empty()) return;
-    const uint8_t* d = (const uint8_t*)v.data();
-    switch (d[0]) {
-      case 1:
-        if (v.size() >= 3) {
-          uint16_t n = d[1] | (d[2] << 8);
-          if (n == 0 || n > GIF_MAX || v.size() < (size_t)(3 + 2 * n)) return;
-          gCount = n;
-          memcpy(gDelays, d + 3, 2 * n);
-          gBeginFlag = true;
-        }
-        break;
-      case 2:
-        if (v.size() > 3 && gifStage) {
-          uint16_t off = d[1] | (d[2] << 8);
-          size_t len = v.size() - 3;
-          if (off + len <= GF_BYTES) memcpy(gifStage + off, d + 3, len);
-        }
-        break;
-      case 3:
-        if (v.size() >= 3) gFrameEnd = d[1] | (d[2] << 8);
-        break;
-      case 4:
-        gPlayFlag = true;
-        break;
-    }
+    gifPacket((const uint8_t*)v.data(), v.size());
   }
 };
 
@@ -1982,7 +2018,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 
 void setupBle() {
   NimBLEDevice::init("Hebilla");
-  NimBLEDevice::setMTU(185);
+  NimBLEDevice::setMTU(247);
   NimBLEDevice::setSecurityAuth(true, true, true);          // bonding + MITM + LE Secure Connections
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);   // el código se muestra en la pantalla
   hidePasskey();
@@ -2009,6 +2045,10 @@ void setupBle() {
   NimBLECharacteristic* gif = svc->createCharacteristic(
       GIF_UUID, NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_AUTHEN);
   gif->setCallbacks(new GifCallbacks());
+
+  NimBLECharacteristic* doom = svc->createCharacteristic(
+      DOOM_UUID, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ_AUTHEN);
+  doomSetLink(doom);
 
   stateChar = svc->createCharacteristic(
       STATE_UUID, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_AUTHEN | NIMBLE_PROPERTY::NOTIFY);
@@ -2044,8 +2084,8 @@ void setup() {
   ledcAttachPin(PIN_BL, 0);
   BM("tft_init");
 
-  imgBuf = (uint16_t*)heap_caps_malloc(IMG_BYTES, MALLOC_CAP_SPIRAM);
-  if (!imgBuf) imgBuf = (uint16_t*)malloc(IMG_BYTES);
+  imgBuf = (uint8_t*)heap_caps_malloc(IMG_BYTES, MALLOC_CAP_SPIRAM);
+  if (!imgBuf) imgBuf = (uint8_t*)malloc(IMG_BYTES);
   if (imgBuf) memset(imgBuf, 0, IMG_BYTES);
 
   gifStage = (uint8_t*)malloc(GF_BYTES);

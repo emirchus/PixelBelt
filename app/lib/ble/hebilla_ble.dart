@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'dart:ui' show Color, Offset;
@@ -8,6 +9,7 @@ import 'dart:ui' show Color, Offset;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../util/palette.dart';
 
 enum LinkState { disconnected, connecting, connected }
 
@@ -20,6 +22,7 @@ class HebillaBle extends ChangeNotifier {
   static final gifUuid = Guid('6e400005-b5a3-f393-e0a9-e50e24dcca9e');
   static final inputUuid = Guid('6e400006-b5a3-f393-e0a9-e50e24dcca9e');
   static final drawUuid = Guid('6e400007-b5a3-f393-e0a9-e50e24dcca9e');
+  static final doomUuid = Guid('6e400008-b5a3-f393-e0a9-e50e24dcca9e');
 
   LinkState state = LinkState.disconnected;
   BluetoothDevice? device;
@@ -29,10 +32,17 @@ class HebillaBle extends ChangeNotifier {
   BluetoothCharacteristic? _state;
   BluetoothCharacteristic? _input;
   BluetoothCharacteristic? _draw;
+  BluetoothCharacteristic? _doom;
 
   /// Estado del juego en curso (lo informa la placa por notificaciones).
   final score = ValueNotifier<String>('0');
   final gameOver = ValueNotifier<bool>(false);
+
+  /// Barra de estado de Doom (320×32 índices de paleta). Null hasta el primer cuadro.
+  final doomHud = ValueNotifier<DoomHud?>(null);
+
+  /// PCM 8 bits con signo ya pasado a int16. Lo pone la pantalla de Doom.
+  void Function(List<int> samples)? onDoomPcm;
 
   /// Brillo actual de la pantalla (10..255). Se lee al conectar.
   final brightness = ValueNotifier<int>(200);
@@ -40,6 +50,11 @@ class HebillaBle extends ChangeNotifier {
   /// Porcentaje de batería (0–100). Null hasta que la placa lo informa.
   final battery = ValueNotifier<int?>(null);
   StreamSubscription<List<int>>? _ackSub;
+  StreamSubscription<List<int>>? _doomSub;
+  final _hudIdx = Uint8List(320 * 32);
+  final _hudPal = List<int>.filled(256, 0xFF000000);
+  Uint8List? _rle;
+  var _rleGot = 0;
   final _acks = StreamController<String>.broadcast();
   String? error;
   String? lastError;
@@ -173,6 +188,14 @@ class HebillaBle extends ChangeNotifier {
         _input = ch(inputUuid);
         _draw = ch(drawUuid);
         try {
+          _doom = ch(doomUuid);
+          await _doom!.setNotifyValue(true);
+          _doomSub?.cancel();
+          _doomSub = _doom!.onValueReceived.listen(_onDoom);
+        } catch (_) {
+          _doom = null;
+        }
+        try {
           _applyState(utf8.decode(await _state!.read()));
         } catch (e) {
           // La lectura exige autenticación: si falla, el emparejamiento no sirve.
@@ -206,6 +229,11 @@ class HebillaBle extends ChangeNotifier {
         license: License.nonprofit,
         timeout: const Duration(seconds: 10),
       );
+      if (Platform.isAndroid) {
+        try {
+          await d.requestMtu(247);
+        } catch (_) {}
+      }
       await _authAndDiscover(d);
       device = d;
       _sub?.cancel();
@@ -243,8 +271,12 @@ class HebillaBle extends ChangeNotifier {
     _state = null;
     _input = null;
     _draw = null;
+    _doom = null;
     _ackSub?.cancel();
     _ackSub = null;
+    _doomSub?.cancel();
+    _doomSub = null;
+    doomHud.value = null;
     battery.value = null;
     state = LinkState.disconnected;
     notifyListeners();
@@ -290,8 +322,9 @@ class HebillaBle extends ChangeNotifier {
     }
   }
 
-  /// Envía una imagen RGB565 LE (320x170) en chunks [offset u32 LE][datos]
-  /// y luego pide mostrarla. [onProgress] recibe 0..1.
+  /// Envía una imagen RGB565 big-endian (320x170) reducida a 256 colores:
+  /// [paleta 512 B][índices 54 400 B], en chunks [offset u32 LE][datos], y
+  /// luego pide mostrarla. [onProgress] recibe 0..1.
   Future<bool> sendImage(
     Uint8List data, {
     void Function(double)? onProgress,
@@ -302,17 +335,25 @@ class HebillaBle extends ChangeNotifier {
     if (c == null || d == null) return false;
     final payload = (d.mtuNow - 3).clamp(20, 182) - 4;
     try {
-      for (var off = 0; off < data.length; off += payload) {
-        final end = (off + payload).clamp(0, data.length);
+      final p = await Isolate.run(
+        () => paletteize([data], 320, 170, dither: true),
+      );
+      final packed =
+          (BytesBuilder()
+                ..add(p.palette)
+                ..add(p.frames[0]))
+              .toBytes();
+      for (var off = 0; off < packed.length; off += payload) {
+        final end = (off + payload).clamp(0, packed.length);
         final b = BytesBuilder()
           ..add(
             (ByteData(
               4,
             )..setUint32(0, off, Endian.little)).buffer.asUint8List(),
           )
-          ..add(data.sublist(off, end));
+          ..add(packed.sublist(off, end));
         await c.write(b.toBytes(), withoutResponse: true);
-        onProgress?.call(end / data.length);
+        onProgress?.call(end / packed.length);
       }
       return send({'c': showCmd});
     } catch (_) {
@@ -328,6 +369,56 @@ class HebillaBle extends ChangeNotifier {
       if (j['b'] is int) brightness.value = j['b'] as int;
       if (j['bat'] is int) battery.value = (j['bat'] as int).clamp(0, 100);
     } catch (_) {}
+  }
+
+  void _onDoom(List<int> v) {
+    if (v.isEmpty) return;
+    if (v[0] == 0xA1) {
+      final fn = onDoomPcm;
+      if (fn == null || v.length < 2) return;
+      final s = List<int>.filled(v.length - 1, 0);
+      for (var i = 1; i < v.length; i++) {
+        s[i - 1] = (v[i] - 128) << 8;
+      }
+      fn(s);
+      return;
+    }
+    final b = Uint8List.fromList(v);
+    final d = ByteData.sublistView(b);
+    if (v[0] == 0xB1 && v.length >= 4) {
+      var at = v[1];
+      for (var i = 2; i + 1 < v.length && at < 256; i += 2) {
+        final c = d.getUint16(i, Endian.little);
+        final r = ((c >> 11) & 31) * 255 ~/ 31;
+        final g = ((c >> 5) & 63) * 255 ~/ 63;
+        final bl = (c & 31) * 255 ~/ 31;
+        _hudPal[at++] = 0xFF000000 | (r << 16) | (g << 8) | bl;
+      }
+      return;
+    }
+    if (v[0] != 0xB0 || v.length < 6) return;
+    final off = d.getUint16(1, Endian.little);
+    final total = d.getUint16(3, Endian.little);
+    if (total == 0 || total > 20480) return;
+    if (off == 0 || _rle == null || _rle!.length != total) {
+      _rle = Uint8List(total);
+      _rleGot = 0;
+    }
+    final n = v.length - 5;
+    if (off + n > total) return;
+    _rle!.setRange(off, off + n, b.sublist(5));
+    if (off == _rleGot) _rleGot = off + n;
+    if (_rleGot < total) return;
+    var o = 0, i = 0;
+    final rle = _rle!;
+    while (i + 1 < rle.length && o < _hudIdx.length) {
+      final cnt = rle[i++];
+      final px = rle[i++];
+      final end = (o + cnt).clamp(0, _hudIdx.length);
+      _hudIdx.fillRange(o, end, px);
+      o = end;
+    }
+    doomHud.value = DoomHud(Uint8List.fromList(_hudIdx), List<int>.of(_hudPal));
   }
 
   // Avisos del juego: "s<puntos>" mientras juega, "o<puntos>" al perder.
@@ -466,8 +557,32 @@ class HebillaBle extends ChangeNotifier {
   Future<void> _gifWrite(List<int> bytes) =>
       _gif!.write(bytes, withoutResponse: true);
 
+  /// Manda [data] en chunks DATA y el FRAME_END [idx] (0xFFFF = paleta);
+  /// espera el ack [ack] del firmware.
+  Future<void> _gifFrame(
+    Uint8List data,
+    int idx,
+    int payload,
+    String ack,
+  ) async {
+    for (var off = 0; off < data.length; off += payload) {
+      final end = (off + payload).clamp(0, data.length);
+      final b = BytesBuilder()
+        ..addByte(2)
+        ..add(
+          (ByteData(2)..setUint16(0, off, Endian.little)).buffer.asUint8List(),
+        )
+        ..add(data.sublist(off, end));
+      await _gifWrite(b.toBytes());
+    }
+    final w = _expect(ack);
+    await _gifWrite([3, idx & 0xFF, idx >> 8]);
+    await w;
+  }
+
   /// Envía una animación: [frames] son cuadros 160x85 RGB565 big-endian,
-  /// [delaysMs] la duración de cada uno. Se guarda en flash y se reproduce.
+  /// [delaysMs] la duración de cada uno. Se reducen a una paleta de 256 colores
+  /// común, se guardan en flash y se reproduce.
   Future<bool> sendGif(
     List<Uint8List> frames,
     List<int> delaysMs, {
@@ -478,6 +593,8 @@ class HebillaBle extends ChangeNotifier {
     final payload = (d.mtuNow - 3).clamp(20, 182) - 3;
     var step = 'inicio';
     try {
+      step = 'reduciendo colores';
+      final pal = await Isolate.run(() => paletteize(frames, 160, 85));
       // BEGIN
       final begin = BytesBuilder()..addByte(1);
       final hdr = ByteData(2 + 2 * frames.length)
@@ -490,26 +607,13 @@ class HebillaBle extends ChangeNotifier {
       var w = _expect('begin');
       await _gifWrite(begin.toBytes());
       await w;
+      step = 'enviando paleta';
+      await _gifFrame(pal.palette, 0xFFFF, payload, 'pal');
       step = 'enviando cuadros';
 
       for (var i = 0; i < frames.length; i++) {
-        final f = frames[i];
-        for (var off = 0; off < f.length; off += payload) {
-          final end = (off + payload).clamp(0, f.length);
-          final b = BytesBuilder()
-            ..addByte(2)
-            ..add(
-              (ByteData(
-                2,
-              )..setUint16(0, off, Endian.little)).buffer.asUint8List(),
-            )
-            ..add(f.sublist(off, end));
-          await _gifWrite(b.toBytes());
-        }
-        step = 'esperando ack f$i';
-        w = _expect('f$i');
-        await _gifWrite([3, i & 0xFF, i >> 8]);
-        await w;
+        step = 'cuadro $i';
+        await _gifFrame(pal.frames[i], i, payload, 'f$i');
         onProgress?.call((i + 1) / frames.length);
       }
 
@@ -530,9 +634,18 @@ class HebillaBle extends ChangeNotifier {
     brightness.dispose();
     battery.dispose();
     gameOver.dispose();
+    doomHud.dispose();
     _ackSub?.cancel();
+    _doomSub?.cancel();
     _acks.close();
     _sub?.cancel();
     super.dispose();
   }
+}
+
+/// Barra de Doom: 320×32 índices y paleta ARGB.
+class DoomHud {
+  DoomHud(this.indices, this.palette);
+  final Uint8List indices;
+  final List<int> palette;
 }
