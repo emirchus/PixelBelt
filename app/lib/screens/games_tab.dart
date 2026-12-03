@@ -169,24 +169,35 @@ class _GamesTabState extends State<GamesTab>
               ],
             ),
             const SizedBox(height: 14),
-            ValueListenableBuilder<String>(
-              valueListenable: ble.score,
-              builder: (_, score, _) => Column(
-                children: [
-                  _ScoreBoard(game: g, score: score, over: over),
-                  const SizedBox(height: 10),
-                  Text(
-                    _hint(g, over, score),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.35,
-                      color: over ? V.heart : V.muted,
+            if (g.id == 'doom')
+              Text(
+                g.hint,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: V.muted,
+                ),
+              )
+            else
+              ValueListenableBuilder<String>(
+                valueListenable: ble.score,
+                builder: (_, score, _) => Column(
+                  children: [
+                    _ScoreBoard(game: g, score: score, over: over),
+                    const SizedBox(height: 10),
+                    Text(
+                      _hint(g, over, score),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: over ? V.heart : V.muted,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             const SizedBox(height: 12),
             Expanded(
               child: _Controls(
@@ -266,6 +277,15 @@ final _games = <_Game>[
     overHint: 'A para la revancha.',
     accent: V.magenta,
     paint: _paintPong,
+  ),
+  _Game(
+    id: 'doom',
+    title: 'Doom',
+    blurb: 'En la hebilla',
+    hint: 'Arriba avanza, los costados giran. Mantené disparo y usar.',
+    overHint: '',
+    accent: V.heart,
+    paint: _paintDoom,
   ),
 ];
 
@@ -542,6 +562,78 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return switch (game.id) {
+      'doom' => Column(
+        children: [
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: _PadButton(
+                    label: 'ENTER',
+                    onDown: () => onKey(7),
+                    onPress: () => onPress(7),
+                    repeat: true,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _PadButton(
+                    label: 'MENÚ',
+                    onDown: () => onKey(8),
+                    onPress: () => onPress(8),
+                    repeat: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, c) {
+                const gap = 8.0;
+                var s = math.min(56.0, (c.maxHeight - gap * 2) / 3);
+                final need = s * 3 + gap * 2 + 12 + s * 1.35;
+                if (need > c.maxWidth) {
+                  s = (c.maxWidth - gap * 2 - 12) / 4.35;
+                }
+                s = s.clamp(32.0, 56.0);
+                return Row(
+                  children: [
+                    _DPad(onKey: onKey, onPress: onPress, size: s),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Expanded(
+                            child: _PadButton(
+                              label: 'DISPARO',
+                              primary: true,
+                              onDown: () => onKey(5),
+                              onPress: () => onPress(5),
+                              repeat: true,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Expanded(
+                            child: _PadButton(
+                              label: 'USAR',
+                              onDown: () => onKey(6),
+                              onPress: () => onPress(6),
+                              repeat: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
       'dino' || 'flappy' => _JumpPad(
         label: over ? 'REINTENTAR' : (game.id == 'dino' ? 'SALTAR' : 'ALETEAR'),
         hint: over ? 'tocá de nuevo' : 'tocá en cualquier parte',
@@ -1006,6 +1098,30 @@ void _paintDino(Canvas canvas, Size size, double t) {
     'e': _screen,
     'c': V.cyan,
     'g': V.borderHi,
+  });
+}
+
+void _paintDoom(Canvas canvas, Size size, double t) {
+  final g = _Grid(24, 16);
+  g.fill(0, 0, 24, 3, 'c');
+  g.fill(0, 11, 24, 5, 'f');
+  g.fill(0, 3, 5, 8, 'w');
+  g.fill(19, 3, 5, 8, 'w');
+  g.fill(5, 4, 3, 7, 'w');
+  g.fill(16, 4, 3, 7, 'w');
+  g.fill(8, 5, 2, 6, 'd');
+  g.fill(14, 5, 2, 6, 'd');
+  final bob = t < 0.5 ? 0 : 1;
+  g.fill(10, 6 + bob, 4, 4, 'e');
+  g.plot(11, 7 + bob, 'o');
+  g.plot(12, 7 + bob, 'o');
+  _pixels(canvas, size, g.rows, {
+    'c': const Color(0xFF1A120C),
+    'f': const Color(0xFF3A2A22),
+    'w': const Color(0xFF6A4030),
+    'd': const Color(0xFF2A1810),
+    'e': V.heart,
+    'o': V.text,
   });
 }
 

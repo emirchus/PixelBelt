@@ -8,11 +8,22 @@
 #include <esp_sleep.h>
 #include <LittleFS.h>
 #include <TFT_eSPI.h>
+#include "doom_belt.h"
 
 #ifdef HEBILLA_DEBUG
 #define DBG(...) Serial.printf(__VA_ARGS__)
 #else
 #define DBG(...) ((void)0)  // Serial sobre USB CDC puede bloquear hasta 100 ms sin host
+#endif
+
+#ifdef HEBILLA_BENCH
+#include <esp_timer.h>
+static uint32_t bmT[24];
+static const char* bmN[24];
+static int bmC = 0;
+#define BM(n) do { if (bmC < 24) { bmN[bmC] = n; bmT[bmC++] = (uint32_t)esp_timer_get_time(); } } while (0)
+#else
+#define BM(n) ((void)0)
 #endif
 
 #define PIN_POWER_ON 15  // habilita el display/periféricos con batería
@@ -512,7 +523,7 @@ int popKey() {
 }
 
 volatile bool imgBlit = false;  // dibuja imgBuf sin cambiar de modo
-volatile int gameReq = 0;  // 1 snake, 2 pong, 3 dino, 4 flappy, 5 dibujo en vivo, 6 emparejar, 7 reproductor, 8 efectos, -1 salir
+volatile int gameReq = 0;  // 1 snake, 2 pong, 3 dino, 4 flappy, 5 dibujo, 6 emparejar, 7 reproductor, 8 efectos, 9 doom, -1 salir
 int gameId = 0;
 State prevSt;              // lo que se mostraba antes de jugar
 
@@ -1765,7 +1776,8 @@ void gameProcess() {
   if (gameReq) {
     int r = gameReq;
     gameReq = 0;
-    if (r >= 1 && r <= 8) {
+    if (r >= 1 && r <= 9) {
+      if (gameId == 9 && r != 9) doomEnd();
       gameId = r;
       bool sameFx = (r == 8 && st.mode == MODE_GAME && fxStarted == fxId);
       if (st.mode != MODE_GAME) prevSt = st;
@@ -1774,10 +1786,11 @@ void gameProcess() {
       st.mode = MODE_GAME;
       portEXIT_CRITICAL(&mux);
       while (popKey()) {}
-      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) drawReset(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
+      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) drawReset(); else if (r == 9) doomBegin(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
       if (r == 8 && !fxNoSave) saveFx(true);
       if (r != 8) fxStarted = -1;
     } else if (r == -1 && st.mode == MODE_GAME) {
+      if (gameId == 9) doomEnd();
       if (gameId == 8) { saveFx(false); fxStarted = -1; }
       portENTER_CRITICAL(&mux);
       st = prevSt;
@@ -1787,7 +1800,7 @@ void gameProcess() {
     }
   }
   if (st.mode == MODE_GAME) {
-    if (gameId == 1) snTick(); else if (gameId == 2) pgTick(); else if (gameId == 3) dnTick(); else if (gameId == 4) fbTick(); else if (gameId == 5 || gameId == 7) drawTick(); else if (gameId == 8) fxTick(); else pairTick();
+    if (gameId == 1) snTick(); else if (gameId == 2) pgTick(); else if (gameId == 3) dnTick(); else if (gameId == 4) fbTick(); else if (gameId == 5 || gameId == 7) drawTick(); else if (gameId == 8) fxTick(); else if (gameId == 9) doomTick(); else pairTick();
   }
 }
 
@@ -1854,7 +1867,7 @@ void applyCommand(const char* json) {
     forgetReq = true;
   } else if (!strcmp(c, "game")) {
     const char* n = doc["n"] | "";
-    gameReq = !strcmp(n, "snake") ? 1 : !strcmp(n, "pong") ? 2 : !strcmp(n, "dino") ? 3 : !strcmp(n, "flappy") ? 4 : !strcmp(n, "draw") ? 5 : !strcmp(n, "player") ? 7 : (!strcmp(n, "off") ? -1 : 0);
+    gameReq = !strcmp(n, "snake") ? 1 : !strcmp(n, "pong") ? 2 : !strcmp(n, "dino") ? 3 : !strcmp(n, "flappy") ? 4 : !strcmp(n, "draw") ? 5 : !strcmp(n, "player") ? 7 : !strcmp(n, "doom") ? 9 : (!strcmp(n, "off") ? -1 : 0);
   } else if (!strcmp(c, "img_show")) {
     st.mode = MODE_IMAGE;
     saveImgFlag = true;
@@ -2013,7 +2026,9 @@ void setupBle() {
 // ---------- arduino ----------
 
 void setup() {
+  BM("setup_enter");
   Serial.begin(115200);
+  BM("serial");
   // Tras despertar con KEY (ext0) los holds de deep sleep siguen activos y bloquean los GPIO.
   gpio_deep_sleep_hold_dis();
   gpio_hold_dis((gpio_num_t)PIN_BL);
@@ -2022,27 +2037,35 @@ void setup() {
   pinMode(PIN_POWER_ON, OUTPUT);
   digitalWrite(PIN_POWER_ON, HIGH);
 
+  BM("gpio");
   tft.init();
   tft.setRotation(1);  // horizontal 320x170, USB a la derecha
   ledcSetup(0, 5000, 8);
   ledcAttachPin(PIN_BL, 0);
+  BM("tft_init");
 
   imgBuf = (uint16_t*)heap_caps_malloc(IMG_BYTES, MALLOC_CAP_SPIRAM);
   if (!imgBuf) imgBuf = (uint16_t*)malloc(IMG_BYTES);
   if (imgBuf) memset(imgBuf, 0, IMG_BYTES);
 
   gifStage = (uint8_t*)malloc(GF_BYTES);
+  BM("alloc");
   LittleFS.begin(true);
+  BM("littlefs");
 
   loadState();
+  BM("loadState");
   loadFx();
+  BM("loadFx");
 
   pinMode(0, INPUT_PULLUP);   // BOOT
   pinMode(14, INPUT_PULLUP);  // KEY
 
+  render();  // primero la pantalla: el init de BLE (~45 ms) ya no retrasa el primer cuadro
+  BM("first_render");
   setupBle();
+  BM("ble");
   if (NimBLEDevice::getNumBonds() == 0) openPairing(180000);  // primer uso
-  render();
 }
 
 void publishBattery(bool force) {
@@ -2056,7 +2079,14 @@ void publishBattery(bool force) {
   stateChar->notify();
 }
 
+#ifdef HEBILLA_BENCH
+#include "bench.h"
+#endif
+
 void loop() {
+#ifdef HEBILLA_BENCH
+  benchSerial();
+#endif
   // BOOT 2 s = abrir emparejamiento · KEY 5 s = olvidar todos los celus
   static uint32_t b1At = 0, b2At = 0;
   static bool b2Fired = false;

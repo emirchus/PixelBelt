@@ -1,3 +1,6 @@
+# WAD del shareware: no va al repo (4 MB). Se sube con pio run -t uploadfs.
+data/*.wad
+
 # PlatformIO
 .pio
 .pioenvs

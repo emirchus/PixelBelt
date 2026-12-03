@@ -35,5 +35,5 @@ También se puede abrir el emparejamiento con `{"c":"pair"}` y olvidar celulares
 
 - Texto (fijo, o con efecto `rainbow`, `blink`, `scroll`, `wave`), color liso, brillo y efectos (`rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`, `lava`, `aurora`, `pulse`, `radar`, `kaleido`, `worms`, `storm`, `tide`, `kawaii`).
 - Imagen de 320×170 RGB565 y GIFs de hasta 60 cuadros de 160×85, dibujados al doble.
-- Juegos: snake, pong, dino y flappy. El celular solo manda teclas.
+- Juegos: snake, pong, dino, flappy y Doom. El celular solo manda teclas. Doom es mudo y lee `/doom1.wad` (shareware, 4 MB) de LittleFS. La partición de 16 MB le deja sitio; al flashear esta tabla se borra lo que había en la flash (imagen y GIF). Copiá el wad a `firmware/data/doom1.wad` y subilo con `pio run -t uploadfs`.
 - Dibujo en vivo y el marco del reproductor que arma la app.

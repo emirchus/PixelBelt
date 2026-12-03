@@ -49,8 +49,8 @@ Control de flujo: el firmware responde por `STATE` (notify) con texto: `begin`, 
 El juego corre en la placa; el celu solo manda teclas.
 
 - `CMD`: `{"c":"game","n":"snake"}` inicia; `{"c":"game","n":"off"}` sale y vuelve a lo que se mostraba antes (los juegos no se guardan para el autoarranque).
-- Characteristic `INPUT` (write sin respuesta): `6e400006-b5a3-f393-e0a9-e50e24dcca9e`. Cada byte es una tecla: `1` arriba, `2` abajo, `3` izquierda, `4` derecha, `5` A, `6` B.
-- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea).
+- Characteristic `INPUT` (write sin respuesta): `6e400006-b5a3-f393-e0a9-e50e24dcca9e`. Cada byte es una tecla: `1` arriba, `2` abajo, `3` izquierda, `4` derecha, `5` A, `6` B. DOOM además usa `7` Enter y `8` Menú. No hay byte de soltar: la app repite la tecla mientras se mantiene.
+- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea), `doom` (el motor corre en la placa, mudo; hace falta `/doom1.wad` en LittleFS).
 - `STATE` (notify): `s<puntos>` al sumar (Pong: `s<vos>:<máquina>`), `o<puntos>` al terminar.
 
 ## Autoarranque
