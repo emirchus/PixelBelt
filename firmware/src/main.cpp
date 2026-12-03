@@ -62,6 +62,7 @@ struct State {
   uint8_t size = 3;
   uint8_t speed = 5;
   uint8_t bright = 200;
+  uint8_t tfx = 0;  // 0 fijo, 1 arcoíris, 2 parpadeo, 3 marquesina, 4 ola
 };
 
 State st;
@@ -108,45 +109,171 @@ void setBrightness(uint8_t v) { ledcWrite(0, v); }
 
 // ---------- dibujo ----------
 
+static char gLine[12][56];
+static uint8_t gLineN = 0, gLineLen[12];
+
+int wrapText(const char* s, int cols) {
+  if (cols < 1) cols = 1;
+  if (cols > 55) cols = 55;
+  gLineN = 0;
+  char cur[56], word[56];
+  int cn = 0, wn = 0;
+  auto pushLine = [&](const char* src, int n) {
+    if (gLineN >= 12) return;
+    if (n > 55) n = 55;
+    memcpy(gLine[gLineN], src, n);
+    gLine[gLineN][n] = 0;
+    gLineLen[gLineN] = n;
+    gLineN++;
+  };
+  auto flushWord = [&]() {
+    if (!wn) return;
+    while (wn > cols) {
+      if (cn) { pushLine(cur, cn); cn = 0; }
+      pushLine(word, cols);
+      memmove(word, word + cols, wn - cols);
+      wn -= cols;
+    }
+    if (!cn) { memcpy(cur, word, wn); cn = wn; }
+    else if (cn + 1 + wn <= cols) {
+      cur[cn++] = ' ';
+      memcpy(cur + cn, word, wn);
+      cn += wn;
+    } else {
+      pushLine(cur, cn);
+      memcpy(cur, word, wn);
+      cn = wn;
+    }
+    wn = 0;
+  };
+  for (int i = 0; s[i] && i < 80; i++) {
+    char c = s[i];
+    if (c == ' ') flushWord();
+    else if (c == '\n') { flushWord(); pushLine(cur, cn); cn = 0; }
+    else if (wn < 55) word[wn++] = c;
+  }
+  flushWord();
+  if (cn) pushLine(cur, cn);
+  return gLineN;
+}
+
 void drawWrapped(const String& s, uint16_t fg, uint16_t bg, uint8_t size) {
   const int W = tft.width(), H = tft.height();
   const int cw = 6 * size, ch = 8 * size;
-  const int cols = max(1, W / cw);
-
-  // partir en líneas por palabras
-  String lines[12];
-  int n = 0;
-  String cur, word;
-  auto flushWord = [&]() {
-    if (word.length() == 0) return;
-    while ((int)word.length() > cols) {  // palabra más larga que la línea
-      if (cur.length()) { if (n < 12) lines[n++] = cur; cur = ""; }
-      if (n < 12) lines[n++] = word.substring(0, cols);
-      word = word.substring(cols);
-    }
-    if (cur.length() == 0) cur = word;
-    else if ((int)(cur.length() + 1 + word.length()) <= cols) cur += " " + word;
-    else { if (n < 12) lines[n++] = cur; cur = word; }
-    word = "";
-  };
-  for (size_t i = 0; i < s.length(); i++) {
-    char c = s[i];
-    if (c == ' ') flushWord();
-    else if (c == '\n') { flushWord(); if (n < 12) lines[n++] = cur; cur = ""; }
-    else word += c;
-  }
-  flushWord();
-  if (cur.length() && n < 12) lines[n++] = cur;
+  int n = wrapText(s.c_str(), max(1, W / cw));
 
   tft.setTextSize(size);
   tft.setTextColor(fg);
   tft.setTextDatum(TL_DATUM);
   int y = (H - n * ch) / 2;
   for (int i = 0; i < n; i++) {
-    int x = (W - (int)lines[i].length() * cw) / 2;
-    tft.drawString(lines[i], x, y);
+    tft.drawString(gLine[i], (W - (int)gLineLen[i] * cw) / 2, y);
     y += ch;
   }
+  (void)bg;
+}
+
+// Triángulo -127..127. Los efectos de texto lo usan en vez de una tabla.
+int isin(int deg) {
+  int d = deg % 360;
+  if (d < 0) d += 360;
+  int q = d % 180;
+  int up = q < 90 ? q : 180 - q;
+  int s = up * 127 / 90;
+  return d >= 180 ? -s : s;
+}
+
+uint16_t hue565(int hue) {
+  hue %= 360;
+  if (hue < 0) hue += 360;
+  int i = hue / 60;
+  int f = hue % 60;
+  uint8_t q = 255 - f * 255 / 60, t = f * 255 / 60;
+  uint8_t r, g, b;
+  switch (i) {
+    case 0: r = 255; g = t; b = 0; break;
+    case 1: r = q; g = 255; b = 0; break;
+    case 2: r = 0; g = 255; b = t; break;
+    case 3: r = 0; g = q; b = 255; break;
+    case 4: r = t; g = 0; b = 255; break;
+    default: r = 255; g = 0; b = q; break;
+  }
+  return tft.color565(r, g, b);
+}
+
+uint16_t mix565(uint16_t a, uint16_t b, uint8_t k) {
+  int ar = (a >> 11) & 31, ag = (a >> 5) & 63, ab = a & 31;
+  int br = (b >> 11) & 31, bg = (b >> 5) & 63, bb = b & 31;
+  int r = br + ((ar - br) * k) / 255;
+  int g = bg + ((ag - bg) * k) / 255;
+  int bl = bb + ((ab - bb) * k) / 255;
+  return (r << 11) | (g << 5) | bl;
+}
+
+void paintTextFx(const char* text, uint16_t fg, uint16_t bg, uint8_t size, uint8_t fx, bool clearAll) {
+  const int W = tft.width(), H = tft.height();
+  if (size < 1) size = 1;
+  if (size > 8) size = 8;
+  if (clearAll) tft.fillScreen(bg);
+  const int cw = 6 * size, ch = 8 * size;
+  if (fx == 3) {
+    int len = 0;
+    while (text[len] && len < 80) len++;
+    int width = len * cw;
+    int span = width + W;
+    if (span < 1) span = 1;
+    int x0 = W - (int)((millis() / 25) % (uint32_t)span);
+    int y = (H - ch) / 2;
+    tft.fillRect(0, y, W, ch, bg);
+    for (int i = 0; i < len; i++) {
+      int x = x0 + i * cw;
+      if (x + cw <= 0 || x >= W) continue;
+      char c = text[i] == '\n' ? ' ' : text[i];
+      tft.drawChar(x, y, c, fg, bg, size);
+    }
+    return;
+  }
+  int n = wrapText(text, max(1, W / cw));
+  int y0 = (H - n * ch) / 2;
+  int amp = 2 * size;
+  if (fx == 4 && !clearAll) {
+    int top = y0 - amp;
+    int bot = y0 + n * ch + amp;
+    if (top < 0) top = 0;
+    if (bot > H) bot = H;
+    tft.fillRect(0, top, W, bot - top, bg);
+  }
+  int glyph = 0;
+  for (int li = 0; li < n; li++) {
+    int x0 = (W - (int)gLineLen[li] * cw) / 2;
+    for (int i = 0; i < gLineLen[li]; i++, glyph++) {
+      uint16_t col = fg;
+      int y = y0 + li * ch;
+      if (fx == 1) col = hue565((int)(millis() / 16) + glyph * 28);
+      else if (fx == 2) col = mix565(fg, bg, (uint8_t)(isin((int)(millis() / 4)) + 127));
+      else if (fx == 4) y += isin((int)(millis() / 6) + glyph * 40) * amp / 127;
+      tft.drawChar(x0 + i * cw, y, gLine[li][i], col, bg, size);
+    }
+  }
+}
+
+void textFxTick() {
+  if (st.mode != MODE_TEXT || st.tfx == 0) return;
+  static uint32_t last = 0;
+  if (millis() - last < 33) return;
+  last = millis();
+  char buf[81];
+  uint16_t fg, bg;
+  uint8_t size, fx;
+  portENTER_CRITICAL(&mux);
+  strncpy(buf, st.text.c_str(), 80);
+  buf[80] = 0;
+  fg = st.fg;
+  bg = st.bg;
+  size = st.size;
+  fx = st.tfx;
+  portEXIT_CRITICAL(&mux);
+  paintTextFx(buf, fg, bg, size, fx, false);
 }
 
 void render() {
@@ -163,7 +290,10 @@ void render() {
     return;
   }
   tft.fillScreen(s.bg);
-  if (s.mode == MODE_TEXT) drawWrapped(s.text, s.fg, s.bg, s.size);
+  if (s.mode == MODE_TEXT) {
+    if (s.tfx) paintTextFx(s.text.c_str(), s.fg, s.bg, s.size, s.tfx, false);
+    else drawWrapped(s.text, s.fg, s.bg, s.size);
+  }
 }
 
 void animTick() {
@@ -217,6 +347,7 @@ void saveState() {
   prefs.putUChar("size", s.size);
   prefs.putUChar("speed", s.speed);
   prefs.putUChar("bright", s.bright);
+  prefs.putUChar("tfx", s.tfx);
   prefs.end();
 }
 
@@ -241,6 +372,7 @@ void loadState() {
   s.size = prefs.getUChar("size", 3);
   s.speed = prefs.getUChar("speed", 5);
   s.bright = prefs.getUChar("bright", 200);
+  s.tfx = prefs.getUChar("tfx", 0);
   prefs.end();
 
   if (s.mode == MODE_IMAGE) {
@@ -1136,6 +1268,74 @@ void fxStart() {
   fxNext = 0;
 }
 
+static inline void kPix(int x, int y, uint16_t c) {
+  if ((unsigned)x >= FX_W || (unsigned)y >= FX_H) return;
+  fxBuf[y * FX_W + x] = c;
+}
+
+static void kEllipse(int cx, int cy, int rx, int ry, uint16_t c) {
+  if (rx <= 0 || ry <= 0) return;
+  const int32_t rx2 = rx * rx, ry2 = ry * ry, lim = rx2 * ry2;
+  for (int y = -ry; y <= ry; y++)
+    for (int x = -rx; x <= rx; x++)
+      if ((int32_t)x * x * ry2 + (int32_t)y * y * rx2 <= lim) kPix(cx + x, cy + y, c);
+}
+
+// Sonrisa: las comisuras quedan arriba y el centro abajo.
+static void kSmile(int cx, int cy, int hw, int depth, int thick, uint16_t c) {
+  if (hw < 1) return;
+  for (int x = -hw; x <= hw; x++) {
+    int top = cy + depth - (x * x * depth) / (hw * hw);
+    for (int t = 0; t < thick; t++) kPix(cx + x, top + t, c);
+  }
+}
+
+static void kHeart(int cx, int cy, uint16_t c) {
+  static const uint8_t rows[6] = {0x36, 0x7F, 0x7F, 0x3E, 0x1C, 0x08};
+  for (int y = 0; y < 6; y++)
+    for (int x = 0; x < 7; x++)
+      if (rows[y] & (0x40 >> x)) {
+        int px = cx - 6 + x * 2, py = cy - 6 + y * 2;
+        kPix(px, py, c); kPix(px + 1, py, c);
+        kPix(px, py + 1, c); kPix(px + 1, py + 1, c);
+      }
+}
+
+static void kStar(int cx, int cy, int r, uint16_t c) {
+  for (int i = -r; i <= r; i++) {
+    kPix(cx + i, cy, c);
+    kPix(cx, cy + i, c);
+    if (abs(i) <= r / 2) {
+      kPix(cx + i, cy + i, c);
+      kPix(cx + i, cy - i, c);
+    }
+  }
+}
+
+static void kEyeOpen(int cx, int cy, int ry, uint16_t ink, uint16_t white) {
+  kEllipse(cx, cy, 6, ry, ink);
+  kEllipse(cx - 2, cy - ry / 3, 2, 2, white);
+}
+
+static void kEyeShut(int cx, int cy, uint16_t ink) {
+  for (int x = -7; x <= 7; x++) {
+    int y = cy - (7 - abs(x)) / 5;
+    kPix(cx + x, y, ink);
+    kPix(cx + x, y + 1, ink);
+  }
+}
+
+// Ojo estilo >< (apunta hacia adentro si pointRight).
+static void kEyeChev(int cx, int cy, bool pointRight, uint16_t ink) {
+  for (int i = 0; i <= 6; i++) {
+    int x = pointRight ? cx + 5 - i : cx - 5 + i;
+    kPix(x, cy - i, ink);
+    kPix(x, cy + i, ink);
+    kPix(x, cy - i + 1, ink);
+    kPix(x, cy + i + 1, ink);
+  }
+}
+
 void fxPush() {
   static uint16_t line2[FX_W * 4];
   for (int y = 0; y < FX_H; y++) {
@@ -1460,6 +1660,71 @@ void fxTick() {
       period = 22;
       break;
     }
+    case 18: {  // Carita kawaii: cambia de expresión
+      const uint16_t ink = tft.color565(64, 36, 48);
+      const uint16_t skin = tft.color565(255, 214, 186);
+      const uint16_t blush = tft.color565(255, 130, 160);
+      const uint16_t mouth = tft.color565(180, 60, 90);
+      int bob = ((int)fxSin[(uint8_t)(fxT >> 2)] - 128) >> 5;
+      int cx = 80, cy = 46 + bob;
+      // 6 expresiones × 16 pasos. El parpadeo cae al final de las dos primeras.
+      int ph = (fxT / 6) % 96;
+      int expr = ph / 16;
+      bool blink = expr < 2 && (ph % 16) >= 13;
+      for (int y = 0; y < FX_H; y++) {
+        uint16_t bg = tft.color565(255 - y / 3, 150 + y / 5, 200 + y / 6);
+        for (int x = 0; x < FX_W; x++) fxBuf[y * FX_W + x] = bg;
+      }
+      kEllipse(cx, cy, 54, 36, ink);
+      kEllipse(cx, cy, 51, 33, skin);
+      kEllipse(cx - 22, cy + 10, 8, 5, blush);
+      kEllipse(cx + 22, cy + 10, 8, 5, blush);
+      kEllipse(cx - 16, cy - 16, 6, 3, 0xFFFF);  // brillo
+      int ey = cy - 6;
+      if (expr == 2) {
+        kHeart(cx - 16, ey, tft.color565(255, 50, 100));
+        kHeart(cx + 16, ey, tft.color565(255, 50, 100));
+      } else if (expr == 4) {
+        kEyeShut(cx - 16, ey + 2, ink);
+        kEyeShut(cx + 16, ey + 2, ink);
+      } else if (expr == 5) {
+        kEyeChev(cx - 16, ey, false, ink);
+        kEyeChev(cx + 16, ey, true, ink);
+      } else if (expr == 1 && !blink) {
+        kEyeShut(cx - 16, ey, ink);
+        kEyeOpen(cx + 16, ey, 8, ink, 0xFFFF);
+      } else if (blink) {
+        kEyeShut(cx - 16, ey, ink);
+        kEyeShut(cx + 16, ey, ink);
+      } else if (expr == 3) {
+        kEyeOpen(cx - 16, ey, 8, ink, 0xFFFF);
+        kEyeOpen(cx + 16, ey, 8, ink, 0xFFFF);
+      } else {
+        kEyeOpen(cx - 16, ey, 9, ink, 0xFFFF);
+        kEyeOpen(cx + 16, ey, 9, ink, 0xFFFF);
+      }
+      if (expr == 3) kEllipse(cx, cy + 12, 5, 7, mouth);
+      else if (expr == 4) kSmile(cx, cy + 10, 6, 2, 2, mouth);
+      else if (expr == 5) {
+        kSmile(cx - 5, cy + 8, 5, 4, 2, mouth);
+        kSmile(cx + 5, cy + 8, 5, 4, 2, mouth);
+      } else {
+        kSmile(cx, cy + 6, 16, 8, 3, mouth);
+      }
+      if (expr == 2) {
+        kStar(18, 14, 4, tft.color565(255, 230, 80));
+        kStar(142, 18, 3, 0xFFFF);
+      }
+      if (expr == 4) {
+        for (int i = 0; i < 6; i++) {
+          kPix(cx + 36 + i, cy - 40, ink);
+          kPix(cx + 41 - i, cy - 40 + i, ink);
+          kPix(cx + 36 + i, cy - 34, ink);
+        }
+      }
+      period = 33;
+      break;
+    }
     default:
       break;
   }
@@ -1539,10 +1804,16 @@ void applyCommand(const char* json) {
     uint16_t fg = parseColor(doc["fg"] | "#FFFFFF", TFT_WHITE);
     uint16_t bg = parseColor(doc["bg"] | "#000000", TFT_BLACK);
     uint8_t size = constrain((int)(doc["size"] | 3), 1, 8);
+    const char* e = doc["e"] | "";
+    uint8_t tfx = 0;
+    if (!strcmp(e, "rainbow")) tfx = 1;
+    else if (!strcmp(e, "blink")) tfx = 2;
+    else if (!strcmp(e, "scroll")) tfx = 3;
+    else if (!strcmp(e, "wave")) tfx = 4;
     portENTER_CRITICAL(&mux);
     st.mode = MODE_TEXT;
     st.text = t;
-    st.fg = fg; st.bg = bg; st.size = size;
+    st.fg = fg; st.bg = bg; st.size = size; st.tfx = tfx;
     dirty = true;
     portEXIT_CRITICAL(&mux);
     return;
@@ -1564,9 +1835,9 @@ void applyCommand(const char* json) {
     const char* n = doc["n"] | "";
     static const char* names[] = {
         "", "rainbow", "breathing", "plasma", "tunnel", "ripples", "spectrum", "fire", "stars", "matrix",
-        "lava", "aurora", "pulse", "radar", "kaleido", "worms", "storm", "tide",
+        "lava", "aurora", "pulse", "radar", "kaleido", "worms", "storm", "tide", "kawaii",
     };
-    for (int i = 1; i < 18; i++) if (!strcmp(n, names[i])) fxId = i;
+    for (int i = 1; i < 19; i++) if (!strcmp(n, names[i])) fxId = i;
     fxSpeed = constrain((int)(doc["s"] | 5), 1, 10);
     const char* col = doc["col"] | (const char*)nullptr;
     fxHasCol = col != nullptr;
@@ -1824,6 +2095,7 @@ void loop() {
     saveImage();
   }
   animTick();
+  textFxTick();
   gifTick();
 
   // La app se suscribe justo después de autenticarse: el primer aviso espera 1,5 s.

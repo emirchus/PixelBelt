@@ -11,7 +11,7 @@ Placa: LilyGo T-Display / T-Display-S3 · Transporte: BLE (GATT)
 
 | cmd | ejemplo | efecto |
 |---|---|---|
-| `text` | `{"c":"text","t":"Hola","fg":"#FFFFFF","bg":"#000000","size":3}` | texto fijo |
+| `text` | `{"c":"text","t":"Hola","fg":"#FFFFFF","bg":"#000000","size":3,"e":"wave"}` | texto. `e` opcional: `rainbow`, `blink`, `scroll`, `wave` (sin `e` queda fijo). Lo anima la placa y se guarda con el texto. Solo ASCII: con emojis la app manda una imagen fija |
 | `color` | `{"c":"color","bg":"#FF0000"}` | fondo liso |
 | `anim` | `{"c":"anim","n":"rainbow","speed":5}` | animación incorporada |
 | `bright` | `{"c":"bright","v":0-255}` | brillo |
@@ -76,4 +76,4 @@ El trazo en vivo no se guarda: para dejarlo fijo, la app lo envía como imagen.
 - **App:** guarda el id de la última hebilla y se reconecta sola (al abrir y cada vez que se corta), con reintentos de 2 s a 10 s. Tocar la pastilla mientras dice "Reconectando…" cancela.
 
 ## Efectos
-`{"c":"fx","n":"<efecto>","s":1-10,"col":"#RRGGBB","p":1}` inicia una animación generada en la placa (sin tráfico Bluetooth): `rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`, `lava`, `aurora`, `pulse`, `radar`, `kaleido`, `worms`, `storm`, `tide`. `s` = velocidad. `col` solo lo usan `breathing` (sin `col` cicla colores), `stars`, `matrix` y `tide` (sin `col` usa azul). Con `"p":1` es vista previa (no se guarda). Reenviar `fx` con el mismo efecto cambia velocidad/color sin reiniciarlo. El último efecto se guarda y se retoma al encender; `{"c":"game","n":"off"}` lo detiene y cualquier otro modo lo reemplaza.
+`{"c":"fx","n":"<efecto>","s":1-10,"col":"#RRGGBB","p":1}` inicia una animación generada en la placa (sin tráfico Bluetooth): `rainbow`, `breathing`, `plasma`, `tunnel`, `ripples`, `spectrum`, `fire`, `stars`, `matrix`, `lava`, `aurora`, `pulse`, `radar`, `kaleido`, `worms`, `storm`, `tide`, `kawaii`. `kawaii` cicla caritas (feliz, guiño, corazones, sorpresa, dormida, uwu) y parpadea; ignora `col`. `s` = velocidad. `col` solo lo usan `breathing` (sin `col` cicla colores), `stars`, `matrix` y `tide` (sin `col` usa azul). Con `"p":1` es vista previa (no se guarda). Reenviar `fx` con el mismo efecto cambia velocidad/color sin reiniciarlo. El último efecto se guarda y se retoma al encender; `{"c":"game","n":"off"}` lo detiene y cualquier otro modo lo reemplaza.

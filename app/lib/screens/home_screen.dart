@@ -6,6 +6,7 @@ import '../theme.dart';
 import 'connect_home.dart';
 import 'draw_tab.dart';
 import '../widgets/brightness_sheet.dart';
+import 'edit_tab.dart';
 import 'effects_tab.dart';
 import 'games_tab.dart';
 import 'music_tab.dart';
@@ -34,6 +35,7 @@ class _HomeScreenState extends State<HomeScreen> {
   static const _tabs = [
     _Section('Texto', Icons.text_fields),
     _Section('Imagen', Icons.image_outlined),
+    _Section('Editar', Icons.edit_outlined),
     _Section('GIF', Icons.gif),
     _Section('Dibujo', Icons.brush_outlined),
     _Section('Juegos', Icons.sports_esports_outlined),
@@ -76,6 +78,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return ListenableBuilder(
       listenable: ble,
       builder: (context, _) => Scaffold(
+        // En Editar el cuerpo no se achica: si no, el teclado se cierra solo.
+        resizeToAvoidBottomInset: _tab != 2,
         body: SafeArea(
           child: ble.connected ? _connected() : ConnectHome(ble: ble),
         ),
@@ -90,19 +94,23 @@ class _HomeScreenState extends State<HomeScreen> {
         onSend: (d, p) => ble.sendImage(d, onProgress: p),
         canSend: true,
       ),
-      2 => GifTab(
+      2 => EditTab(
+        onSend: (d, p) => ble.sendImage(d, onProgress: p),
+        canSend: true,
+      ),
+      3 => GifTab(
         onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
         lastError: () => ble.lastError,
         canSend: true,
       ),
-      3 => DrawTab(
+      4 => DrawTab(
         onSend: (d, p) => ble.sendImage(d, onProgress: p),
         canSend: true,
         ble: ble,
       ),
-      4 => GamesTab(ble: ble),
-      5 => MusicTab(ble: ble),
-      6 => EffectsTab(ble: ble),
+      5 => GamesTab(ble: ble),
+      6 => MusicTab(ble: ble),
+      7 => EffectsTab(ble: ble),
       _ => TextTab(
         onSend: ble.send,
         onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
@@ -116,7 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _SectionTabs(
           tabs: _tabs,
           index: _tab,
-          enabled: const {0, 1, 2, 3, 4, 5, 6},
+          enabled: const {0, 1, 2, 3, 4, 5, 6, 7},
           onTap: _selectTab,
         ),
         const Divider(height: 1),
@@ -246,10 +254,7 @@ class _BatteryIndicator extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icons[bars], size: 20, color: color),
-            Text(
-              '$pct%',
-              style: TextStyle(fontSize: 12, color: color),
-            ),
+            Text('$pct%', style: TextStyle(fontSize: 12, color: color)),
           ],
         ),
       ),

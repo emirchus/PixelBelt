@@ -37,17 +37,56 @@ class TextTab extends StatefulWidget {
   State<TextTab> createState() => _TextTabState();
 }
 
-class _TextTabState extends State<TextTab> {
+const _textFx = <(String, String)>[
+  ('', 'Ninguno'),
+  ('rainbow', 'Arcoíris'),
+  ('blink', 'Parpadeo'),
+  ('scroll', 'Marquesina'),
+  ('wave', 'Ola'),
+];
+
+class _TextTabState extends State<TextTab>
+    with SingleTickerProviderStateMixin {
   final _ctrl = TextEditingController(text: 'Hola');
+  final _clockWatch = Stopwatch();
+  late final AnimationController _clock;
   Color _fg = _palette[0];
   Color _bg = _palette[1];
   int _size = 3;
+  String _fx = '';
   bool _sending = false;
 
   @override
+  void initState() {
+    super.initState();
+    _clockWatch.start();
+    _clock = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncClock();
+  }
+
+  @override
   void dispose() {
+    _clock.dispose();
     _ctrl.dispose();
     super.dispose();
+  }
+
+  void _syncClock() {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final run = _fx.isNotEmpty && !reduce && isAscii(_ctrl.text);
+    if (run) {
+      if (!_clock.isAnimating) _clock.repeat();
+    } else if (_clock.isAnimating) {
+      _clock.stop();
+    }
   }
 
   Future<void> _send() async {
@@ -60,6 +99,7 @@ class _TextTabState extends State<TextTab> {
         'fg': hex(_fg),
         'bg': hex(_bg),
         'size': _size,
+        'e': _fx,
       });
     } else {
       // Emojis y otros caracteres: se renderiza en la app y viaja como imagen.
@@ -88,7 +128,20 @@ class _TextTabState extends State<TextTab> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
             children: [
-              DisplayPreview(text: _ctrl.text, fg: _fg, bg: _bg, size: _size),
+              AnimatedBuilder(
+                animation: _clock,
+                builder: (context, _) {
+                  final reduce = MediaQuery.disableAnimationsOf(context);
+                  return DisplayPreview(
+                    text: _ctrl.text,
+                    fg: _fg,
+                    bg: _bg,
+                    size: _size,
+                    effect: reduce || !isAscii(_ctrl.text) ? '' : _fx,
+                    ms: _clockWatch.elapsedMilliseconds,
+                  );
+                },
+              ),
               const SizedBox(height: 24),
               const Text('Texto', style: label),
               const SizedBox(height: 8),
@@ -97,7 +150,10 @@ class _TextTabState extends State<TextTab> {
                 maxLength: 40,
                 maxLines: 2,
                 minLines: 1,
-                onChanged: (_) => setState(() {}),
+                onChanged: (_) {
+                  setState(() {});
+                  _syncClock();
+                },
                 decoration: const InputDecoration(
                   hintText: 'Escribí algo…',
                   counterText: '',
@@ -107,6 +163,31 @@ class _TextTabState extends State<TextTab> {
                 const SizedBox(height: 8),
                 const Text(
                   'Con emojis o acentos raros el texto se envía como imagen (tarda unos segundos).',
+                  style: TextStyle(color: V.dim, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 20),
+              const Text('Efecto', style: label),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final e in _textFx)
+                    _FxChip(
+                      label: e.$2,
+                      selected: _fx == e.$1,
+                      onTap: () {
+                        setState(() => _fx = e.$1);
+                        _syncClock();
+                      },
+                    ),
+                ],
+              ),
+              if (_fx.isNotEmpty && !isAscii(_ctrl.text)) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'El efecto corre en la placa y solo con texto simple, sin emojis.',
                   style: TextStyle(color: V.dim, fontSize: 12),
                 ),
               ],
@@ -169,6 +250,37 @@ class _TextTabState extends State<TextTab> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _FxChip extends StatelessWidget {
+  const _FxChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: selected ? V.cyan : V.border),
+          color: selected ? const Color(0x243AD4FF) : Colors.transparent,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 12, color: selected ? V.text : V.muted),
+        ),
+      ),
     );
   }
 }

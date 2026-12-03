@@ -142,6 +142,12 @@ const _fxs = <_Fx>[
     [Color(0xFF040814), Color(0xFF1E78FF), Color(0xFF0A3A80)],
     usesColor: true,
   ),
+  _Fx('kawaii', 'Kawaii', 'Una carita que parpadea y cambia de expresión.', [
+    Color(0xFFFFB6D5),
+    Color(0xFFFFD6BA),
+    Color(0xFFFF4D7A),
+    Color(0xFFC9B6FF),
+  ]),
 ];
 
 class EffectsTab extends StatefulWidget {
@@ -177,6 +183,17 @@ class _EffectsTabState extends State<EffectsTab>
   void dispose() {
     _clock.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (reduce) {
+      if (_clock.isAnimating) _clock.stop();
+    } else if (!_clock.isAnimating) {
+      _clock.repeat();
+    }
   }
 
   Future<void> _start({bool save = true}) async {
@@ -609,6 +626,8 @@ class _FxPainter extends CustomPainter {
         _storm(canvas, size);
       case 'tide':
         _tide(canvas, size);
+      case 'kawaii':
+        _kawaii(canvas, size);
       default:
         _fill(canvas, size, colors.first);
     }
@@ -1228,6 +1247,227 @@ class _FxPainter extends CustomPainter {
     );
   }
 
+  void _kawaii(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFFA8D0), Color(0xFFC8B0FF)],
+        ).createShader(Offset.zero & size),
+    );
+    final phase = t * 6;
+    final expr = phase.floor() % 6;
+    final blink = expr < 2 && (phase % 1) >= 0.82;
+    final bob = math.sin(t * math.pi * 2) * h * 0.03;
+    final cx = w / 2;
+    final cy = h * 0.54 + bob;
+    final face = Rect.fromCenter(
+      center: Offset(cx, cy),
+      width: w * 0.72,
+      height: h * 0.78,
+    );
+    canvas.drawOval(
+      face.inflate(w * 0.012),
+      Paint()..color = const Color(0xFF402430),
+    );
+    canvas.drawOval(face, Paint()..color = const Color(0xFFFFD6BA));
+    final blush = Paint()..color = const Color(0xFFFF82A0);
+    for (final side in const [-1.0, 1.0]) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(cx + side * w * 0.16, cy + h * 0.08),
+          width: w * 0.12,
+          height: h * 0.09,
+        ),
+        blush,
+      );
+    }
+
+    final ink = Paint()
+      ..color = const Color(0xFF402430)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.4, w * 0.014)
+      ..strokeCap = StrokeCap.round;
+
+    void eyeOpen(double ex, {double ry = 0.18}) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(ex, cy - h * 0.08),
+          width: w * 0.09,
+          height: h * ry,
+        ),
+        Paint()..color = const Color(0xFF402430),
+      );
+      canvas.drawCircle(
+        Offset(ex - w * 0.012, cy - h * 0.11),
+        math.max(1, w * 0.012),
+        Paint()..color = Colors.white,
+      );
+    }
+
+    void eyeShut(double ex) {
+      final y = cy - h * 0.05;
+      canvas.drawPath(
+        Path()
+          ..moveTo(ex - w * 0.045, y)
+          ..quadraticBezierTo(ex, y - h * 0.045, ex + w * 0.045, y),
+        ink,
+      );
+    }
+
+    void chev(double ex, {required bool inwardRight}) {
+      final dir = inwardRight ? -1.0 : 1.0;
+      canvas.drawPath(
+        Path()
+          ..moveTo(ex + dir * w * 0.028, cy - h * 0.15)
+          ..lineTo(ex - dir * w * 0.02, cy - h * 0.07)
+          ..lineTo(ex + dir * w * 0.028, cy + h * 0.01),
+        ink,
+      );
+    }
+
+    final left = cx - w * 0.14;
+    final right = cx + w * 0.14;
+    if (expr == 2) {
+      _heart(canvas, Offset(left, cy - h * 0.08), w * 0.055);
+      _heart(canvas, Offset(right, cy - h * 0.08), w * 0.055);
+    } else if (expr == 4) {
+      eyeShut(left);
+      eyeShut(right);
+    } else if (expr == 5) {
+      chev(left, inwardRight: false);
+      chev(right, inwardRight: true);
+    } else if (expr == 1 && !blink) {
+      eyeShut(left);
+      eyeOpen(right);
+    } else if (blink) {
+      eyeShut(left);
+      eyeShut(right);
+    } else if (expr == 3) {
+      eyeOpen(left, ry: 0.2);
+      eyeOpen(right, ry: 0.2);
+    } else {
+      eyeOpen(left);
+      eyeOpen(right);
+    }
+
+    final mouth = Paint()
+      ..color = const Color(0xFFB43C5A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.6, w * 0.018)
+      ..strokeCap = StrokeCap.round;
+    if (expr == 3) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(cx, cy + h * 0.14),
+          width: w * 0.08,
+          height: h * 0.14,
+        ),
+        Paint()..color = const Color(0xFFB43C5A),
+      );
+    } else if (expr == 4) {
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(cx, cy + h * 0.12),
+          width: w * 0.1,
+          height: h * 0.07,
+        ),
+        0.3,
+        math.pi - 0.6,
+        false,
+        mouth,
+      );
+    } else if (expr == 5) {
+      for (final side in const [-1.0, 1.0]) {
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(cx + side * w * 0.035, cy + h * 0.1),
+            width: w * 0.08,
+            height: h * 0.08,
+          ),
+          0.2,
+          math.pi - 0.4,
+          false,
+          mouth,
+        );
+      }
+    } else {
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(cx, cy + h * 0.04),
+          width: w * 0.26,
+          height: h * 0.26,
+        ),
+        0.3,
+        math.pi - 0.6,
+        false,
+        mouth,
+      );
+    }
+
+    if (expr == 2) {
+      _spark(
+        canvas,
+        Offset(w * 0.14, h * 0.2),
+        w * 0.03,
+        const Color(0xFFFFE650),
+      );
+      _spark(canvas, Offset(w * 0.86, h * 0.24), w * 0.022, Colors.white);
+    }
+    if (expr == 4) {
+      final z = TextPainter(
+        text: TextSpan(
+          text: 'z',
+          style: TextStyle(
+            color: const Color(0xFF402430),
+            fontSize: math.max(8, w * 0.07),
+            fontWeight: FontWeight.w800,
+            height: 1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      z.paint(canvas, Offset(cx + w * 0.2, cy - h * 0.34));
+    }
+  }
+
+  void _heart(Canvas canvas, Offset c, double s) {
+    canvas.drawPath(
+      Path()
+        ..moveTo(c.dx, c.dy + s * 0.9)
+        ..cubicTo(
+          c.dx - s * 1.7,
+          c.dy - s * 0.2,
+          c.dx - s * 0.4,
+          c.dy - s * 1.5,
+          c.dx,
+          c.dy - s * 0.45,
+        )
+        ..cubicTo(
+          c.dx + s * 0.4,
+          c.dy - s * 1.5,
+          c.dx + s * 1.7,
+          c.dy - s * 0.2,
+          c.dx,
+          c.dy + s * 0.9,
+        ),
+      Paint()..color = const Color(0xFFFF3264),
+    );
+  }
+
+  void _spark(Canvas canvas, Offset c, double r, Color color) {
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = math.max(1.2, r * 0.35)
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(c.translate(-r, 0), c.translate(r, 0), p);
+    canvas.drawLine(c.translate(0, -r), c.translate(0, r), p);
+  }
+
   @override
   bool shouldRepaint(covariant _FxPainter old) =>
       old.t != t || old.id != id || old.colors != colors;
@@ -1293,7 +1533,9 @@ class _DoomFire {
     for (var x = 0; x < cols; x++) {
       heat[(rows - 1) * cols + x] = 36;
     }
-    for (var i = 0; i < rows * 2 + 16; i++) _step();
+    for (var i = 0; i < rows * 2 + 16; i++) {
+      _step();
+    }
     _lastT = -1;
     _acc = 0;
   }
