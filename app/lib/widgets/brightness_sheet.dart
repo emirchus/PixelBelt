@@ -1,18 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:una/una.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 
 Future<void> showBrightnessSheet(BuildContext context, HebillaBle ble) {
-  return showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    backgroundColor: V.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      side: BorderSide(color: V.border),
-    ),
+  return showASheet<void>(
+    context,
     builder: (_) => _BrightnessSheet(ble: ble),
   );
 }
@@ -42,17 +37,10 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
   @override
   Widget build(BuildContext context) {
     final pct = ((_v - 10) / 245 * 100).round();
-    final mq = MediaQuery.of(context);
-    // El handle del sheet mide 48 px y queda fuera de este hijo.
-    final maxH =
-        mq.size.height - mq.viewPadding.top - kMinInteractiveDimension - 12;
-    final bottom = mq.viewPadding.bottom;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxH),
-      child: ListView(
-        shrinkWrap: true,
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + bottom),
-        children: [
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
           Row(
             children: [
               const Text(
@@ -60,42 +48,33 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
-              Text('$pct%', style: const TextStyle(color: V.muted)),
+              Text('$pct%', style: TextStyle(color: V.muted)),
             ],
           ),
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.brightness_low, size: 18, color: V.muted),
+              PhosphorIcon(PhosphorIconsRegular.sunDim, size: 18, color: V.muted),
               Expanded(
-                child: SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2,
-                    activeTrackColor: V.text,
-                    inactiveTrackColor: V.border,
-                    thumbColor: V.text,
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: Slider(
-                    min: 10,
-                    max: 255,
-                    value: _v,
-                    onChanged: _live,
-                    onChangeEnd: (v) =>
-                        widget.ble.setBrightness(v.round(), save: true),
-                  ),
+                child: ASlider(
+                  min: 10,
+                  max: 255,
+                  value: _v,
+                  onChanged: _live,
+                  onChangeEnd: (v) =>
+                      widget.ble.setBrightness(v.round(), save: true),
                 ),
               ),
-              const Icon(Icons.brightness_high, size: 18, color: V.muted),
+              PhosphorIcon(PhosphorIconsRegular.sun, size: 18, color: V.muted),
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             'Menos brillo ahorra batería.',
             style: TextStyle(color: V.dim, fontSize: 12),
           ),
           const SizedBox(height: 20),
-          const Divider(height: 1),
+          const ADivider(),
           const SizedBox(height: 16),
           const Align(
             alignment: Alignment.centerLeft,
@@ -105,7 +84,7 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
             ),
           ),
           const SizedBox(height: 4),
-          const Align(
+          Align(
             alignment: Alignment.centerLeft,
             child: Text(
               'Sueño profundo: pantalla y Bluetooth apagados, consumo mínimo.',
@@ -116,45 +95,25 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
           SizedBox(
             width: double.infinity,
             height: 44,
-            child: OutlinedButton(
+            child: AButton.outline(
               onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: V.surface,
-                    title: const Text('¿Apagar la hebilla?'),
-                    content: const Text(
-                      'Para volver a encenderla apretá el botón RST de la placa (o reenchufá el USB). La app no la va a ver hasta entonces.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Cancelar'),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Apagar'),
-                      ),
-                    ],
-                  ),
+                final ok = await showAConfirm(
+                  context,
+                  title: '¿Apagar la hebilla?',
+                  body: 'Para volver a encenderla apretá el botón RST de la placa (o reenchufá el USB). La app no la va a ver hasta entonces.',
+                  confirmLabel: 'Apagar',
+                  destructive: false,
                 );
                 if (ok == true) {
                   await widget.ble.sleepDevice();
                   if (context.mounted) Navigator.pop(context);
                 }
               },
-              style: OutlinedButton.styleFrom(
-                foregroundColor: V.text,
-                side: const BorderSide(color: V.borderHi),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
               child: const Text('Apagar hebilla'),
             ),
           ),
           const SizedBox(height: 20),
-          const Divider(height: 1),
+          const ADivider(),
           const SizedBox(height: 16),
           const Align(
             alignment: Alignment.centerLeft,
@@ -164,7 +123,7 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
             ),
           ),
           const SizedBox(height: 4),
-          const Align(
+          Align(
             alignment: Alignment.centerLeft,
             child: Text(
               'Solo los celus emparejados pueden controlar la hebilla.',
@@ -175,27 +134,15 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
           SizedBox(
             width: double.infinity,
             height: 44,
-            child: OutlinedButton(
+            child: AButton.outline(
               onPressed: () async {
+                final root = Navigator.of(context, rootNavigator: true).context;
                 await widget.ble.startPairing();
                 if (context.mounted) {
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Mirá el código en la hebilla e ingresalo en el otro celu (60 s).',
-                      ),
-                    ),
-                  );
+                  showToast(root, 'Mirá el código en la hebilla e ingresalo en el otro celu (60 s).');
                 }
               },
-              style: OutlinedButton.styleFrom(
-                foregroundColor: V.text,
-                side: const BorderSide(color: V.borderHi),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
               child: const Text('Emparejar otro celu'),
             ),
           ),
@@ -203,44 +150,25 @@ class _BrightnessSheetState extends State<_BrightnessSheet> {
           SizedBox(
             width: double.infinity,
             height: 44,
-            child: TextButton(
+            child: AButton.ghost(
+              unaStyle: (_) => UnaButtonTheme(foregroundColor: V.red),
               onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: V.surface,
-                    title: const Text('¿Olvidar todos los celus?'),
-                    content: const Text(
-                      'Ninguno podrá conectarse hasta volver a emparejar, incluido este.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('Cancelar'),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text(
-                          'Olvidar',
-                          style: TextStyle(color: V.red),
-                        ),
-                      ),
-                    ],
-                  ),
+                final ok = await showAConfirm(
+                  context,
+                  title: '¿Olvidar todos los celus?',
+                  body: 'Ninguno podrá conectarse hasta volver a emparejar, incluido este.',
+                  confirmLabel: 'Olvidar',
+                  destructive: true,
                 );
                 if (ok == true) {
                   await widget.ble.forgetAllDevices();
                   if (context.mounted) Navigator.pop(context);
                 }
               },
-              child: const Text(
-                'Olvidar todos los celus',
-                style: TextStyle(color: V.red),
-              ),
+              child: const Text('Olvidar todos los celus'),
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 }

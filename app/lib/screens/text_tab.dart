@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
-
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import '../util/text_frame.dart';
 import '../widgets/color_picker.dart';
 import '../widgets/display_preview.dart';
@@ -45,8 +46,7 @@ const _textFx = <(String, String)>[
   ('wave', 'Ola'),
 ];
 
-class _TextTabState extends State<TextTab>
-    with SingleTickerProviderStateMixin {
+class _TextTabState extends State<TextTab> with SingleTickerProviderStateMixin {
   final _ctrl = TextEditingController(text: 'Hola');
   final _clockWatch = Stopwatch();
   late final AnimationController _clock;
@@ -114,140 +114,108 @@ class _TextTabState extends State<TextTab>
     if (!mounted) return;
     setState(() => _sending = false);
     if (!ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No se pudo enviar')));
+      showToast(context, 'No se pudo enviar');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            children: [
-              AnimatedBuilder(
-                animation: _clock,
-                builder: (context, _) {
-                  final reduce = MediaQuery.disableAnimationsOf(context);
-                  return DisplayPreview(
-                    text: _ctrl.text,
-                    fg: _fg,
-                    bg: _bg,
-                    size: _size,
-                    effect: reduce || !isAscii(_ctrl.text) ? '' : _fx,
-                    ms: _clockWatch.elapsedMilliseconds,
-                  );
-                },
-              ),
-              const SizedBox(height: 24),
-              const Text('Texto', style: label),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _ctrl,
-                maxLength: 40,
-                maxLines: 2,
-                minLines: 1,
-                onChanged: (_) {
-                  setState(() {});
-                  _syncClock();
-                },
-                decoration: const InputDecoration(
-                  hintText: 'Escribí algo…',
-                  counterText: '',
-                ),
-              ),
-              if (!isAscii(_ctrl.text)) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'Con emojis o acentos raros el texto se envía como imagen (tarda unos segundos).',
-                  style: TextStyle(color: V.dim, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 20),
-              const Text('Efecto', style: label),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final e in _textFx)
-                    _FxChip(
-                      label: e.$2,
-                      selected: _fx == e.$1,
-                      onTap: () {
-                        setState(() => _fx = e.$1);
-                        _syncClock();
-                      },
-                    ),
-                ],
-              ),
-              if (_fx.isNotEmpty && !isAscii(_ctrl.text)) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'El efecto corre en la placa y solo con texto simple, sin emojis.',
-                  style: TextStyle(color: V.dim, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 20),
-              const Text('Color del texto', style: label),
-              const SizedBox(height: 8),
-              _Swatches(value: _fg, onChanged: (c) => setState(() => _fg = c)),
-              const SizedBox(height: 20),
-              const Text('Fondo', style: label),
-              const SizedBox(height: 8),
-              _Swatches(value: _bg, onChanged: (c) => setState(() => _bg = c)),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  const Text('Tamaño', style: label),
-                  const Spacer(),
-                  Text('$_size', style: const TextStyle(color: V.muted)),
-                ],
-              ),
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 2,
-                  activeTrackColor: V.text,
-                  inactiveTrackColor: V.border,
-                  thumbColor: V.text,
-                  overlayColor: Colors.transparent,
-                ),
-                child: Slider(
-                  min: 1,
-                  max: 8,
-                  divisions: 7,
-                  value: _size.toDouble(),
-                  onChanged: (v) => setState(() => _size = v.round()),
-                ),
-              ),
-            ],
+    return SplitTab(
+      top: 20,
+      gap: 24,
+      preview: AnimatedBuilder(
+        animation: _clock,
+        builder: (context, _) {
+          final reduce = MediaQuery.disableAnimationsOf(context);
+          return DisplayPreview(
+            text: _ctrl.text,
+            fg: _fg,
+            bg: _bg,
+            size: _size,
+            effect: reduce || !isAscii(_ctrl.text) ? '' : _fx,
+            ms: _clockWatch.elapsedMilliseconds,
+          );
+        },
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: AButton(
+          onPressed: widget.canSend && !_sending ? _send : null,
+          child: Text(
+            widget.canSend ? 'Enviar al display' : 'Conectá la hebilla',
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              onPressed: widget.canSend && !_sending ? _send : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: V.text,
-                foregroundColor: V.bg,
-                disabledBackgroundColor: V.border,
-                disabledForegroundColor: V.dim,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              child: Text(
-                widget.canSend ? 'Enviar al display' : 'Conectá la hebilla',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+      ),
+      children: [
+        Text('Texto', style: label),
+        const SizedBox(height: 8),
+        ATextField(
+          controller: _ctrl,
+          maxLength: 40,
+          maxLines: 2,
+          minLines: 1,
+          onChanged: (_) {
+            setState(() {});
+            _syncClock();
+          },
+          placeholder: 'Escribí algo…',
+        ),
+        if (!isAscii(_ctrl.text)) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Con emojis o acentos raros el texto se envía como imagen (tarda unos segundos).',
+            style: TextStyle(color: V.dim, fontSize: 12),
           ),
+        ],
+        const SizedBox(height: 20),
+        Text('Efecto', style: label),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final e in _textFx)
+              _FxChip(
+                label: e.$2,
+                selected: _fx == e.$1,
+                onTap: () {
+                  setState(() => _fx = e.$1);
+                  _syncClock();
+                },
+              ),
+          ],
+        ),
+        if (_fx.isNotEmpty && !isAscii(_ctrl.text)) ...[
+          const SizedBox(height: 8),
+          Text(
+            'El efecto corre en la placa y solo con texto simple, sin emojis.',
+            style: TextStyle(color: V.dim, fontSize: 12),
+          ),
+        ],
+        const SizedBox(height: 20),
+        Text('Color del texto', style: label),
+        const SizedBox(height: 8),
+        _Swatches(value: _fg, onChanged: (c) => setState(() => _fg = c)),
+        const SizedBox(height: 20),
+        Text('Fondo', style: label),
+        const SizedBox(height: 8),
+        _Swatches(value: _bg, onChanged: (c) => setState(() => _bg = c)),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Text('Tamaño', style: label),
+            const Spacer(),
+            Text('$_size', style: TextStyle(color: V.muted)),
+          ],
+        ),
+        ASlider(
+          min: 1,
+          max: 8,
+          divisions: 7,
+          value: _size.toDouble(),
+          onChanged: (v) => setState(() => _size = v.round()),
         ),
       ],
     );
@@ -274,7 +242,7 @@ class _FxChip extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: selected ? V.cyan : V.border),
-          color: selected ? const Color(0x243AD4FF) : Colors.transparent,
+          color: selected ? const Color(0x243AD4FF) : const Color(0x00000000),
         ),
         child: Text(
           label,

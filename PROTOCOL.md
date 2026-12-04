@@ -50,7 +50,7 @@ El juego corre en la placa; el celu solo manda teclas.
 
 - `CMD`: `{"c":"game","n":"snake"}` inicia; `{"c":"game","n":"off"}` sale y vuelve a lo que se mostraba antes (los juegos no se guardan para el autoarranque).
 - Characteristic `INPUT` (write sin respuesta): `6e400006-b5a3-f393-e0a9-e50e24dcca9e`. Cada byte es una tecla: `1` arriba, `2` abajo, `3` izquierda, `4` derecha, `5` A, `6` B. DOOM además usa `7` Enter y `8` Menú. No hay byte de soltar: la app repite la tecla mientras se mantiene.
-- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea), `doom` (el motor corre en la placa; hace falta `/doom1.wad` en LittleFS).
+- Juegos disponibles (`n`): `snake`, `pong` (↑/↓), `dino` (A o ↑ salta, ↓ cae rápido), `flappy` (A o ↑ aletea), `doom` (el motor corre en la placa; hace falta `/doom1.wad` en LittleFS), `tama` (mascota Shedinja: la app manda `9` comer, `10` jugar, `11` luz (dormir/despertar), `12` bañar, `13` mimar; los stats se guardan en NVS `tama` y avanzan, 1 tick = 1 min, solo mientras el juego está abierto). La placa informa por `STATE`: `{"t":[comida,ánimo,energía,limpieza,popós,nivel,dormido]}` (0–100) al entrar, tras cada acción y cada minuto.
 - DOOM en la hebilla muestra solo la vista 3D. La barra de estado y los efectos van por `DOOM` (notify): `6e400008-b5a3-f393-e0a9-e50e24dcca9e`.
   - `A1` + PCM 8 bits sin signo, 11025 Hz, mono (128 = silencio). Solo se manda cuando suena algo.
   - `B1` + índice inicial (1 byte) + colores RGB565 little-endian.

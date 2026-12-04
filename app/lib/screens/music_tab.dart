@@ -4,11 +4,12 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import '../util/media_bridge.dart';
 import '../util/player_frame.dart';
 import '../util/text_frame.dart' show frameW, frameH;
@@ -213,7 +214,10 @@ class _MusicTabState extends State<MusicTab> {
     }
     if (!_access) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        padding: insetBottom(
+          context,
+          insetTop(context, const EdgeInsets.fromLTRB(20, 20, 20, 24)),
+        ),
         children: [
           const _Note(
             'Para mostrar lo que suena (Spotify, YouTube Music, etc.) la app necesita "Acceso a notificaciones". Solo lee el título, artista y carátula de la canción.',
@@ -221,20 +225,13 @@ class _MusicTabState extends State<MusicTab> {
           const SizedBox(height: 16),
           SizedBox(
             height: 44,
-            child: FilledButton(
+            child: AButton(
               onPressed: MediaBridge.openSettings,
-              style: FilledButton.styleFrom(
-                backgroundColor: V.text,
-                foregroundColor: V.bg,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
               child: const Text('Dar acceso'),
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Activá "PixelBelt" en la lista que se abre y volvé a la app.',
             style: TextStyle(color: V.dim, fontSize: 12),
           ),
@@ -243,7 +240,10 @@ class _MusicTabState extends State<MusicTab> {
     }
     final np = _np;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      padding: insetBottom(
+        context,
+        insetTop(context, const EdgeInsets.fromLTRB(20, 20, 20, 24)),
+      ),
       children: [
         // Vista previa exacta de lo que se ve en la hebilla.
         Container(
@@ -271,11 +271,11 @@ class _MusicTabState extends State<MusicTab> {
         if (np != null && np.durationMs > 0)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: LinearProgressIndicator(
+            child: AProgressBar(
               value: (np.positionMs / np.durationMs).clamp(0.0, 1.0),
-              minHeight: 2,
+              height: 2,
               color: V.text,
-              backgroundColor: V.border,
+              trackColor: V.border,
             ),
           ),
         const SizedBox(height: 20),
@@ -287,22 +287,18 @@ class _MusicTabState extends State<MusicTab> {
                 style: TextStyle(fontWeight: FontWeight.w500),
               ),
             ),
-            Switch(
+            ASwitch(
               value: _show,
               onChanged: ble.connected ? _toggleShow : null,
-              activeThumbColor: V.bg,
-              activeTrackColor: V.text,
-              inactiveThumbColor: V.muted,
-              inactiveTrackColor: V.bg,
             ),
           ],
         ),
-        const Text(
+        Text(
           'Se actualiza al cambiar de canción (la carátula tarda unos segundos en llegar). Las barras se animan mientras suena. Al salir de la pestaña, la hebilla vuelve a lo que mostraba.',
           style: TextStyle(color: V.dim, fontSize: 12),
         ),
         const SizedBox(height: 24),
-        const Divider(height: 1),
+        const ADivider(),
         const SizedBox(height: 16),
         Row(
           children: [
@@ -311,9 +307,9 @@ class _MusicTabState extends State<MusicTab> {
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
             const Spacer(),
-            TextButton(
+            AButton.ghost(
               onPressed: () => _setStyle(const PlayerStyle()),
-              child: const Text(
+              child: Text(
                 'Restablecer',
                 style: TextStyle(color: V.muted),
               ),
@@ -329,13 +325,9 @@ class _MusicTabState extends State<MusicTab> {
                 style: TextStyle(fontWeight: FontWeight.w500),
               ),
             ),
-            Switch(
+            ASwitch(
               value: _style.showArt,
               onChanged: (v) => _setStyle(_style.copyWith(showArt: v)),
-              activeThumbColor: V.bg,
-              activeTrackColor: V.text,
-              inactiveThumbColor: V.muted,
-              inactiveTrackColor: V.bg,
             ),
           ],
         ),
@@ -408,11 +400,11 @@ class _Note extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(20),
+    padding: insetBottom(context, insetTop(context, const EdgeInsets.all(20))),
     child: Container(
       padding: const EdgeInsets.all(16),
       decoration: card(),
-      child: Text(text, style: const TextStyle(color: V.muted, fontSize: 13)),
+      child: Text(text, style: TextStyle(color: V.muted, fontSize: 13)),
     ),
   );
 }

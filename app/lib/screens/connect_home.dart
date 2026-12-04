@@ -1,17 +1,21 @@
 import 'dart:io' show Platform;
-import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
+import '../widgets/connect_mark.dart';
 import '../widgets/device_sheet.dart';
 
 /// Pantalla de entrada: mientras no hay placa, la app se dedica a conectarla.
 class ConnectHome extends StatelessWidget {
-  const ConnectHome({super.key, required this.ble});
+  const ConnectHome({super.key, required this.ble, required this.onSkip});
   final HebillaBle ble;
+
+  /// Entra a la app sin placa (las pestañas quedan sin poder enviar).
+  final VoidCallback onSkip;
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +24,79 @@ class ConnectHome extends StatelessWidget {
       initialData: BluetoothAdapterState.unknown,
       builder: (context, snap) {
         final view = _viewFor(ble, snap.data ?? BluetoothAdapterState.unknown);
+        if (isLandscape(context)) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'PixelBelt',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 200),
+                        child: const ConnectMark(),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        view.title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        view.body,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: V.muted,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 32),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ..._actions(context, view),
+                          if (view.kind != _Kind.opening) ...[
+                            const SizedBox(height: 8),
+                            _TextAction(
+                              label: 'Continuar sin Bluetooth',
+                              onPressed: onSkip,
+                            ),
+                          ],
+                          if (view.showSteps) ...[
+                            const SizedBox(height: 16),
+                            const _Steps(),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
         return LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
@@ -43,7 +120,7 @@ class ConnectHome extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 28),
                       child: Column(
                         children: [
-                          const _DisplayMark(),
+                          const ConnectMark(),
                           const SizedBox(height: 28),
                           Text(
                             view.title,
@@ -58,7 +135,7 @@ class ConnectHome extends StatelessWidget {
                           Text(
                             view.body,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: V.muted,
                               fontSize: 14,
                               height: 1.4,
@@ -71,6 +148,13 @@ class ConnectHome extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         ..._actions(context, view),
+                        if (view.kind != _Kind.opening) ...[
+                          const SizedBox(height: 8),
+                          _TextAction(
+                            label: 'Continuar sin Bluetooth',
+                            onPressed: onSkip,
+                          ),
+                        ],
                         if (view.showSteps) ...[
                           const SizedBox(height: 20),
                           const _Steps(),
@@ -99,10 +183,7 @@ class ConnectHome extends StatelessWidget {
             child: SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: V.muted,
-              ),
+              child: ASpinner(size: 18),
             ),
           ),
         ];
@@ -250,13 +331,8 @@ class _PrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 44,
-      child: FilledButton(
+      child: AButton(
         onPressed: onPressed,
-        style: FilledButton.styleFrom(
-          backgroundColor: V.text,
-          foregroundColor: V.bg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-        ),
         child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
       ),
     );
@@ -272,9 +348,8 @@ class _TextAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 40,
-      child: TextButton(
+      child: AButton.ghost(
         onPressed: onPressed,
-        style: TextButton.styleFrom(foregroundColor: V.muted),
         child: Text(label),
       ),
     );
@@ -312,7 +387,7 @@ class _Steps extends StatelessWidget {
                   width: 16,
                   child: Text(
                     _items[i].$1,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: V.dim,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -322,7 +397,7 @@ class _Steps extends StatelessWidget {
                 Expanded(
                   child: Text(
                     _items[i].$2,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: V.muted,
                       fontSize: 13,
                       height: 1.35,
@@ -338,137 +413,3 @@ class _Steps extends StatelessWidget {
   }
 }
 
-/// Display en miniatura. Dos señales se encuentran y después arman el logo
-/// de Bluetooth, en loop.
-class _DisplayMark extends StatefulWidget {
-  const _DisplayMark();
-
-  @override
-  State<_DisplayMark> createState() => _DisplayMarkState();
-}
-
-class _DisplayMarkState extends State<_DisplayMark>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _play;
-
-  @override
-  void initState() {
-    super.initState();
-    _play = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2600),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _play.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 280),
-      child: AspectRatio(
-        aspectRatio: 320 / 170,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: V.surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: V.border),
-          ),
-          child: AnimatedBuilder(
-            animation: _play,
-            builder: (context, _) =>
-                CustomPaint(painter: _PixelPainter(_play.value)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PixelPainter extends CustomPainter {
-  const _PixelPainter(this.t);
-  final double t;
-
-  /// Trazo del logo: primero el palo, después el lado derecho y el izquierdo.
-  static const _bt = <(int, int)>[
-    (8, 0),
-    (8, 1),
-    (8, 2),
-    (8, 3),
-    (8, 4),
-    (8, 5),
-    (8, 6),
-    (8, 7),
-    (9, 0),
-    (10, 1),
-    (11, 2),
-    (12, 3),
-    (11, 4),
-    (10, 5),
-    (9, 6),
-    (6, 2),
-    (5, 3),
-    (6, 4),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const cols = 16;
-    const rows = 8;
-    final cw = size.width / cols;
-    final ch = size.height / rows;
-    final d = math.min(cw, ch) * 0.42;
-
-    final scanT = (t / 0.38).clamp(0.0, 1.0);
-    final eased = Curves.easeInOut.transform((scanT / 0.72).clamp(0.0, 1.0));
-    final left = eased * 7.5;
-    final right = (cols - 1) - left;
-    final linked = ((scanT - 0.62) / 0.28).clamp(0.0, 1.0);
-    final scanFade = t < 0.36 ? 1.0 : (1 - (t - 0.36) / 0.1).clamp(0.0, 1.0);
-    final logoFade = t < 0.9 ? 1.0 : (1 - (t - 0.9) / 0.1).clamp(0.0, 1.0);
-
-    final logo = <(int, int), double>{};
-    for (var i = 0; i < _bt.length; i++) {
-      final start = 0.4 + (i / _bt.length) * 0.34;
-      final on = ((t - start) / 0.05).clamp(0.0, 1.0) * logoFade;
-      if (on > 0) logo[_bt[i]] = on;
-    }
-
-    for (var y = 0; y < rows; y++) {
-      for (var x = 0; x < cols; x++) {
-        var level = logo[(x, y)] ?? 0.0;
-        if (y == 3 || y == 4) {
-          final head = math.max(1 - (x - left).abs(), 1 - (x - right).abs());
-          var trail = 0.0;
-          final behindL = left - x;
-          final behindR = x - right;
-          if (behindL > 0 && behindL < 3.2) {
-            trail = math.max(trail, (1 - behindL / 3.2) * 0.4);
-          }
-          if (behindR > 0 && behindR < 3.2) {
-            trail = math.max(trail, (1 - behindR / 3.2) * 0.4);
-          }
-          final between = x > left && x < right ? linked : 0.0;
-          final scan = math.max(head, math.max(trail, between)).clamp(0.0, 1.0);
-          level = math.max(level, scan * scanFade);
-        }
-        final rect = Rect.fromCenter(
-          center: Offset(cw * x + cw / 2, ch * y + ch / 2),
-          width: d,
-          height: d,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, const Radius.circular(1)),
-          Paint()..color = Color.lerp(const Color(0xFF1A1A28), V.cyan, level)!,
-        );
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _PixelPainter oldDelegate) => oldDelegate.t != t;
-}

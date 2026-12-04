@@ -1,12 +1,17 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import '../widgets/color_picker.dart';
+
+const _white = Color(0xFFFFFFFF);
+const _black = Color(0xFF000000);
+const _clear = Color(0x00000000);
 
 class _Fx {
   const _Fx(
@@ -135,13 +140,11 @@ const _fxs = <_Fx>[
     'Gotas cayendo y un flash de relámpago de vez en cuando.',
     [Color(0xFF060812), Color(0xFF7890FF), Color(0xFFE8F0FF)],
   ),
-  _Fx(
-    'tide',
-    'Marea',
-    'Un color de fondo que sube y baja como el agua.',
-    [Color(0xFF040814), Color(0xFF1E78FF), Color(0xFF0A3A80)],
-    usesColor: true,
-  ),
+  _Fx('tide', 'Marea', 'Un color de fondo que sube y baja como el agua.', [
+    Color(0xFF040814),
+    Color(0xFF1E78FF),
+    Color(0xFF0A3A80),
+  ], usesColor: true),
   _Fx('kawaii', 'Kawaii', 'Una carita que parpadea y cambia de expresión.', [
     Color(0xFFFFB6D5),
     Color(0xFFFFD6BA),
@@ -236,27 +239,47 @@ class _EffectsTabState extends State<EffectsTab>
     final fx = _fx;
     return Column(
       children: [
-        if (!ble.connected)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: _OfflineNote(),
-          ),
         Expanded(
-          child: GridView.count(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 1.28,
-            children: [
-              for (final f in _fxs)
-                _FxCard(
-                  fx: f,
-                  clock: _clock,
-                  selected: f.id == _active,
-                  enabled: ble.connected,
-                  onTap: () => _select(f),
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: insetTop(
+                  context,
+                  const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 ),
+                sliver: SliverToBoxAdapter(
+                  child: ble.connected
+                      ? const SizedBox.shrink()
+                      : const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: _OfflineNote(),
+                        ),
+                ),
+              ),
+              SliverPadding(
+                padding: fx == null
+                    ? insetBottom(
+                        context,
+                        const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      )
+                    : const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                sliver: SliverGrid.count(
+                  crossAxisCount: isLandscape(context) ? 3 : 2,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.28,
+                  children: [
+                    for (final f in _fxs)
+                      _FxCard(
+                        fx: f,
+                        clock: _clock,
+                        selected: f.id == _active,
+                        enabled: ble.connected,
+                        onTap: () => _select(f),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -303,7 +326,7 @@ class _OfflineNote extends StatelessWidget {
       borderRadius: BorderRadius.circular(8),
       border: Border.all(color: V.border),
     ),
-    child: const Text(
+    child: Text(
       'Conectá la hebilla para usar los efectos.',
       style: TextStyle(color: V.muted, fontSize: 12),
     ),
@@ -334,7 +357,7 @@ class _Dock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: V.surface,
         border: Border(top: BorderSide(color: V.border)),
       ),
@@ -344,7 +367,10 @@ class _Dock extends StatelessWidget {
         ),
         child: ListView(
           shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          padding: insetBottom(
+            context,
+            const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          ),
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,7 +384,7 @@ class _Dock extends StatelessWidget {
                           Container(
                             width: 6,
                             height: 6,
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: V.cyan,
                               shape: BoxShape.circle,
                             ),
@@ -378,23 +404,15 @@ class _Dock extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         fx.desc,
-                        style: const TextStyle(color: V.dim, fontSize: 12),
+                        style: TextStyle(color: V.dim, fontSize: 12),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(
+                AButton.outline(
                   onPressed: onStop,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: V.text,
-                    side: const BorderSide(color: V.borderHi),
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
+                  small: true,
                   child: const Text('Detener'),
                 ),
               ],
@@ -402,35 +420,26 @@ class _Dock extends StatelessWidget {
             const SizedBox(height: 12),
             Row(
               children: [
-                const Text('Velocidad', style: label),
+                Text('Velocidad', style: label),
                 const Spacer(),
                 Text(
                   '${speed.round()}',
-                  style: const TextStyle(color: V.muted),
+                  style: TextStyle(color: V.muted),
                 ),
               ],
             ),
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 2,
-                activeTrackColor: V.cyan,
-                inactiveTrackColor: V.border,
-                thumbColor: V.text,
-                overlayColor: const Color(0x1F3AD4FF),
-              ),
-              child: Slider(
-                min: 1,
-                max: 10,
-                divisions: 9,
-                value: speed,
-                onChanged: onSpeed,
-                onChangeEnd: onSpeedEnd,
-              ),
+            ASlider(
+              min: 1,
+              max: 10,
+              divisions: 9,
+              value: speed,
+              onChanged: onSpeed,
+              onChangeEnd: onSpeedEnd,
             ),
             if (fx.usesColor) ...[
               Row(
                 children: [
-                  const Text('Color', style: label),
+                  Text('Color', style: label),
                   const Spacer(),
                   if (fx.multicolor) Seg2('Multicolor', color == null, onMulti),
                 ],
@@ -439,7 +448,7 @@ class _Dock extends StatelessWidget {
               ColorPickerField(value: color, onChanged: onColor),
               const SizedBox(height: 8),
             ],
-            const Text(
+            Text(
               'Queda guardado: la hebilla lo retoma al encenderse.',
               style: TextStyle(color: V.dim, fontSize: 11),
             ),
@@ -529,11 +538,7 @@ class _FxCardState extends State<_FxCard> {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          Colors.transparent,
-                          Color(0xE6000000),
-                        ],
+                        colors: [_clear, _clear, Color(0xE6000000)],
                         stops: [0, 0.42, 1],
                       ),
                     ),
@@ -575,7 +580,7 @@ class _LiveBadge extends StatelessWidget {
       borderRadius: BorderRadius.circular(4),
       border: Border.all(color: V.cyan),
     ),
-    child: const Text(
+    child: Text(
       'ON',
       style: TextStyle(fontSize: 9, color: V.cyan, height: 1),
     ),
@@ -752,7 +757,7 @@ class _FxPainter extends CustomPainter {
           ..strokeWidth = 1.7
           ..color = Color.lerp(
             color,
-            Colors.white,
+            _white,
             0.25 + 0.35 * p,
           )!.withValues(alpha: 0.55 + 0.45 * p),
       );
@@ -809,7 +814,7 @@ class _FxPainter extends CustomPainter {
       center,
       4 * pulse,
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.9)
+        ..color = _white.withValues(alpha: 0.9)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
     );
   }
@@ -877,7 +882,7 @@ class _FxPainter extends CustomPainter {
       canvas.drawCircle(
         p,
         0.5 + z * 2.1,
-        Paint()..color = Color.lerp(const Color(0xFF9BB0FF), Colors.white, z)!,
+        Paint()..color = Color.lerp(const Color(0xFF9BB0FF), _white, z)!,
       );
     }
   }
@@ -994,7 +999,7 @@ class _FxPainter extends CustomPainter {
             colors: [
               color.withValues(alpha: 0.55),
               color.withValues(alpha: 0.08),
-              Colors.transparent,
+              _clear,
             ],
           ).createShader(Offset.zero & size),
       );
@@ -1052,7 +1057,7 @@ class _FxPainter extends CustomPainter {
       Paint()
         ..color = Color.lerp(
           const Color(0xFFFF1E3C),
-          Colors.white,
+          _white,
           0.15 + 0.35 * beat,
         )!,
     );
@@ -1140,7 +1145,7 @@ class _FxPainter extends CustomPainter {
       canvas.drawCircle(
         Offset(size.shortestSide * 0.22, size.shortestSide * 0.08),
         5 + 3 * math.sin(t * math.pi * 2 + wedge),
-        Paint()..color = Color.lerp(c, Colors.white, 0.35)!,
+        Paint()..color = Color.lerp(c, _white, 0.35)!,
       );
       canvas.restore();
     }
@@ -1210,7 +1215,7 @@ class _FxPainter extends CustomPainter {
       final y = ((t * speed + rng.nextDouble()) % 1.0) * (size.height + 12) - 6;
       final paint = Paint()
         ..color = flash
-            ? Colors.white
+            ? _white
             : const Color(0xFF7890FF).withValues(alpha: 0.7)
         ..strokeWidth = 1.2
         ..strokeCap = StrokeCap.round;
@@ -1239,9 +1244,9 @@ class _FxPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color.lerp(water, Colors.white, 0.25)!,
+            Color.lerp(water, _white, 0.25)!,
             water,
-            Color.lerp(water, Colors.black, 0.35)!,
+            Color.lerp(water, _black, 0.35)!,
           ],
         ).createShader(Offset.zero & size),
     );
@@ -1305,7 +1310,7 @@ class _FxPainter extends CustomPainter {
       canvas.drawCircle(
         Offset(ex - w * 0.012, cy - h * 0.11),
         math.max(1, w * 0.012),
-        Paint()..color = Colors.white,
+        Paint()..color = _white,
       );
     }
 
@@ -1416,7 +1421,7 @@ class _FxPainter extends CustomPainter {
         w * 0.03,
         const Color(0xFFFFE650),
       );
-      _spark(canvas, Offset(w * 0.86, h * 0.24), w * 0.022, Colors.white);
+      _spark(canvas, Offset(w * 0.86, h * 0.24), w * 0.022, _white);
     }
     if (expr == 4) {
       final z = TextPainter(

@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:una/una.dart';
 
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import 'image_tab.dart' show OutlineBtn, Seg;
 
 // Los cuadros viajan a 160x85 y el firmware los dibuja al doble (320x170).
@@ -156,9 +158,7 @@ class _GifTabState extends State<GifTab> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('No se pudo leer el GIF')));
+        showToast(context, 'No se pudo leer el GIF');
       }
     }
     if (mounted) setState(() => _busy = false);
@@ -176,11 +176,7 @@ class _GifTabState extends State<GifTab> {
     if (!mounted) return;
     setState(() => _progress = null);
     if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('No se pudo enviar: ${widget.lastError() ?? '?'}'),
-        ),
-      );
+      showToast(context, 'No se pudo enviar: ${widget.lastError() ?? '?'}');
     }
   }
 
@@ -188,111 +184,97 @@ class _GifTabState extends State<GifTab> {
   Widget build(BuildContext context) {
     final g = _gif;
     final sending = _progress != null;
-    return Column(
-      children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: card(hi: true),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: AspectRatio(
-                    aspectRatio: 320 / 170,
-                    child: g == null
-                        ? const ColoredBox(
-                            color: V.bg,
-                            child: Center(
-                              child: Text(
-                                'Sin GIF',
-                                style: TextStyle(color: V.dim),
-                              ),
-                            ),
-                          )
-                        : Image.memory(
-                            g.previews[_frame % g.previews.length],
-                            fit: BoxFit.fill,
-                            filterQuality: FilterQuality.none,
-                            gaplessPlayback: true,
-                          ),
+    return SplitTab(
+      top: 12,
+      gap: 20,
+      preview: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: card(hi: true),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: AspectRatio(
+            aspectRatio: 320 / 170,
+            child: g == null
+                ? ColoredBox(
+                    color: V.bg,
+                    child: Center(
+                      child: Text('Sin GIF', style: TextStyle(color: V.dim)),
+                    ),
+                  )
+                : Image.memory(
+                    g.previews[_frame % g.previews.length],
+                    fit: BoxFit.fill,
+                    filterQuality: FilterQuality.none,
+                    gaplessPlayback: true,
                   ),
-                ),
-              ),
-              if (g != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  '${g.previews.length} cuadros · '
-                  '${(g.raws.length * _w * _h * 2 / 1024).round()} KB',
-                  style: const TextStyle(color: V.dim, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 20),
-              OutlineBtn(
-                label: _source == null ? 'Elegir GIF' : 'Cambiar GIF',
-                onTap: _busy || sending ? null : _pick,
-              ),
-              const SizedBox(height: 20),
-              const Text('Ajuste', style: label),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Seg('Cubrir', _cover, () {
-                    setState(() => _cover = true);
-                    _reprocess();
-                  }),
-                  const SizedBox(width: 8),
-                  Seg('Ajustar', !_cover, () {
-                    setState(() => _cover = false);
-                    _reprocess();
-                  }),
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Se guarda en la hebilla a media resolución (160×85) y se ve al doble.',
-                style: TextStyle(color: V.dim, fontSize: 12),
-              ),
-              if (sending) ...[
-                const SizedBox(height: 20),
-                LinearProgressIndicator(
-                  value: _progress,
-                  minHeight: 2,
-                  color: V.text,
-                  backgroundColor: V.border,
-                ),
-              ],
-            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              onPressed: widget.canSend && g != null && !sending && !_busy
-                  ? _send
-                  : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: V.text,
-                foregroundColor: V.bg,
-                disabledBackgroundColor: V.border,
-                disabledForegroundColor: V.dim,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              child: Text(
-                !widget.canSend
-                    ? 'Conectá la hebilla'
-                    : (sending ? 'Enviando…' : 'Enviar a la hebilla'),
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: AButton(
+          onPressed: widget.canSend && g != null && !sending && !_busy
+              ? _send
+              : null,
+          unaStyle: (_) => UnaButtonTheme(
+            backgroundColor: V.text,
+            foregroundColor: V.bg,
+            decoration: UnaTheme.of(
+              context,
+            ).buttonDecoration(radius: BorderRadius.circular(6)),
+          ),
+          child: Text(
+            !widget.canSend
+                ? 'Conectá la hebilla'
+                : (sending ? 'Enviando…' : 'Enviar a la hebilla'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
+      ),
+      children: [
+        if (g != null) ...[
+          Text(
+            '${g.previews.length} cuadros · '
+            '${(g.raws.length * _w * _h * 2 / 1024).round()} KB',
+            style: TextStyle(color: V.dim, fontSize: 12),
+          ),
+          const SizedBox(height: 20),
+        ],
+        OutlineBtn(
+          label: _source == null ? 'Elegir GIF' : 'Cambiar GIF',
+          onTap: _busy || sending ? null : _pick,
+        ),
+        const SizedBox(height: 20),
+        Text('Ajuste', style: label),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Seg('Cubrir', _cover, () {
+              setState(() => _cover = true);
+              _reprocess();
+            }),
+            const SizedBox(width: 8),
+            Seg('Ajustar', !_cover, () {
+              setState(() => _cover = false);
+              _reprocess();
+            }),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Se guarda en la hebilla a media resolución (160×85) y se ve al doble.',
+          style: TextStyle(color: V.dim, fontSize: 12),
+        ),
+        if (sending) ...[
+          const SizedBox(height: 20),
+          AProgressBar(
+            value: _progress,
+            height: 2,
+            color: V.text,
+            trackColor: V.border,
+          ),
+        ],
       ],
     );
   }

@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:una/una.dart';
 
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import '../widgets/color_picker.dart';
 import 'image_tab.dart' show OutlineBtn;
 
@@ -153,9 +155,7 @@ class _EditTabState extends State<EditTab> {
       });
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No se pudo leer la imagen')),
-        );
+        showToast(context, 'No se pudo leer la imagen');
       }
     } finally {
       _picking = false;
@@ -225,9 +225,7 @@ class _EditTabState extends State<EditTab> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _progress = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No se pudo armar la imagen')),
-      );
+      showToast(context, 'No se pudo armar la imagen');
       return;
     }
     if (!mounted) return;
@@ -237,9 +235,7 @@ class _EditTabState extends State<EditTab> {
     if (!mounted) return;
     setState(() => _progress = null);
     if (!ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No se pudo enviar')));
+      showToast(context, 'No se pudo enviar');
     }
   }
 
@@ -292,7 +288,7 @@ class _EditTabState extends State<EditTab> {
                 ),
               ),
               if (_layers.isEmpty)
-                const IgnorePointer(
+                IgnorePointer(
                   child: Text(
                     'Vacío',
                     style: TextStyle(color: V.dim, fontSize: 12),
@@ -310,222 +306,224 @@ class _EditTabState extends State<EditTab> {
     final sending = _progress != null;
     final selected = _selectedLayer;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
-    return Stack(
-      children: [
-        Padding(
-          padding: EdgeInsets.only(bottom: selected is _TextLayer ? 68 : 0),
-          child: Column(
+    final w0 = Padding(
+      padding: insetTop(context, const EdgeInsets.fromLTRB(20, 12, 20, 0)),
+      child: _canvas(sending),
+    );
+    final w1 = const SizedBox(height: 8);
+    final w2 = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Text(
+        _layers.isEmpty
+            ? 'Sumá imágenes y textos. Se envía como una sola imagen.'
+            : 'Arrastrá para mover. Con dos dedos agrandás y rotás.',
+        style: TextStyle(color: V.dim, fontSize: 12),
+      ),
+    );
+    final w3 = const SizedBox(height: 8);
+    final w4 = Expanded(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        children: [
+          if (_layers.isNotEmpty)
+            SizedBox(
+              height: 34,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final l in _layers.reversed)
+                    _LayerChip(
+                      label: l is _TextLayer
+                          ? (l.text.trim().isEmpty ? 'Texto' : l.text.trim())
+                          : 'Imagen',
+                      selected: l.id == _selected,
+                      onTap: () => _select(l.id),
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 16),
+          Row(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-                child: _canvas(sending),
-              ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Text(
-                  _layers.isEmpty
-                      ? 'Sumá imágenes y textos. Se envía como una sola imagen.'
-                      : 'Arrastrá para mover. Con dos dedos agrandás y rotás.',
-                  style: const TextStyle(color: V.dim, fontSize: 12),
-                ),
-              ),
-              const SizedBox(height: 8),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                  children: [
-                    if (_layers.isNotEmpty)
-                      SizedBox(
-                        height: 34,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (final l in _layers.reversed)
-                              _LayerChip(
-                                label: l is _TextLayer
-                                    ? (l.text.trim().isEmpty
-                                          ? 'Texto'
-                                          : l.text.trim())
-                                    : 'Imagen',
-                                selected: l.id == _selected,
-                                onTap: () => _select(l.id),
-                              ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlineBtn(
-                            label: 'Imagen',
-                            onTap: sending ? null : _addImage,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlineBtn(
-                            label: 'Texto',
-                            onTap: sending ? null : _addText,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_layers.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: sending ? null : _clear,
-                          child: const Text('Limpiar'),
-                        ),
-                      ),
-                    ],
-                    if (selected != null) ...[
-                      const SizedBox(height: 8),
-                      const Text('Capa', style: label),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          if (selected is _ImageLayer)
-                            _Tool(
-                              icon: Icons.flip,
-                              tip: 'Espejo',
-                              onTap: sending
-                                  ? null
-                                  : () => setState(() {
-                                      selected.flipX = !selected.flipX;
-                                      _touch();
-                                    }),
-                            ),
-                          _Tool(
-                            icon: Icons.rotate_right,
-                            tip: 'Girar 90°',
-                            onTap: sending
-                                ? null
-                                : () => setState(() {
-                                    selected.rotation += math.pi / 2;
-                                    _touch();
-                                  }),
-                          ),
-                          _Tool(
-                            icon: Icons.flip_to_front,
-                            tip: 'Traer adelante',
-                            onTap: sending ? null : _raise,
-                          ),
-                          _Tool(
-                            icon: Icons.flip_to_back,
-                            tip: 'Enviar atrás',
-                            onTap: sending ? null : _lower,
-                          ),
-                          const Spacer(),
-                          _Tool(
-                            icon: Icons.delete_outline,
-                            tip: 'Borrar',
-                            onTap: sending ? null : _delete,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Escala  ${selected.scale.toStringAsFixed(1)}×',
-                        style: label,
-                      ),
-                      Slider(
-                        value: selected.scale.clamp(0.2, 6.0),
-                        min: 0.2,
-                        max: 6,
-                        onChanged: sending
-                            ? null
-                            : (v) => setState(() {
-                                selected.scale = v;
-                                _touch();
-                              }),
-                      ),
-                      Text(
-                        'Rotación  ${_normDeg(selected.rotation).round()}°',
-                        style: label,
-                      ),
-                      Slider(
-                        value: _normDeg(selected.rotation),
-                        min: -180,
-                        max: 180,
-                        onChanged: sending
-                            ? null
-                            : (v) => setState(() {
-                                selected.rotation = v * math.pi / 180;
-                                _touch();
-                              }),
-                      ),
-                      if (selected is _TextLayer) ...[
-                        Text(
-                          'Tamaño  ${selected.fontSize.round()}',
-                          style: label,
-                        ),
-                        Slider(
-                          value: selected.fontSize.clamp(12, 80),
-                          min: 12,
-                          max: 80,
-                          onChanged: sending
-                              ? null
-                              : (v) => setState(() {
-                                  selected.fontSize = v;
-                                  _layoutText(selected);
-                                  _touch();
-                                }),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text('Color', style: label),
-                        const SizedBox(height: 8),
-                        ColorPickerField(
-                          value: selected.color,
-                          onChanged: (c) => setState(() {
-                            selected.color = c;
-                            _touch();
-                          }),
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 20),
-                    const Text('Fondo', style: label),
-                    const SizedBox(height: 8),
-                    ColorPickerField(
-                      value: _bg,
-                      onChanged: (c) => setState(() {
-                        _bg = c;
-                        _touch();
-                      }),
-                    ),
-                    if (sending) ...[
-                      const SizedBox(height: 20),
-                      LinearProgressIndicator(
-                        value: _progress,
-                        minHeight: 2,
-                        color: V.text,
-                        backgroundColor: V.border,
-                      ),
-                    ],
-                  ],
+                child: OutlineBtn(
+                  label: 'Imagen',
+                  onTap: sending ? null : _addImage,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 44,
-                  child: FilledButton(
-                    onPressed: widget.canSend && !sending ? _send : null,
-                    child: Text(
-                      !widget.canSend
-                          ? 'Conectá la hebilla'
-                          : (sending ? 'Enviando…' : 'Enviar al display'),
-                    ),
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlineBtn(
+                  label: 'Texto',
+                  onTap: sending ? null : _addText,
                 ),
               ),
             ],
           ),
+          if (_layers.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: AButton.ghost(
+                onPressed: sending ? null : _clear,
+                child: const Text('Limpiar'),
+              ),
+            ),
+          ],
+          if (selected != null) ...[
+            const SizedBox(height: 8),
+            Text('Capa', style: label),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (selected is _ImageLayer)
+                  _Tool(
+                    icon: PhosphorIconsRegular.flipHorizontal,
+                    tip: 'Espejo',
+                    onTap: sending
+                        ? null
+                        : () => setState(() {
+                            selected.flipX = !selected.flipX;
+                            _touch();
+                          }),
+                  ),
+                _Tool(
+                  icon: PhosphorIconsRegular.arrowClockwise,
+                  tip: 'Girar 90°',
+                  onTap: sending
+                      ? null
+                      : () => setState(() {
+                          selected.rotation += math.pi / 2;
+                          _touch();
+                        }),
+                ),
+                _Tool(
+                  icon: PhosphorIconsRegular.arrowFatLineUp,
+                  tip: 'Traer adelante',
+                  onTap: sending ? null : _raise,
+                ),
+                _Tool(
+                  icon: PhosphorIconsRegular.arrowFatLineDown,
+                  tip: 'Enviar atrás',
+                  onTap: sending ? null : _lower,
+                ),
+                const Spacer(),
+                _Tool(
+                  icon: PhosphorIconsRegular.trash,
+                  tip: 'Borrar',
+                  onTap: sending ? null : _delete,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text('Escala  ${selected.scale.toStringAsFixed(1)}×', style: label),
+            ASlider(
+              value: selected.scale.clamp(0.2, 6.0),
+              min: 0.2,
+              max: 6,
+              onChanged: sending
+                  ? null
+                  : (v) => setState(() {
+                      selected.scale = v;
+                      _touch();
+                    }),
+            ),
+            Text(
+              'Rotación  ${_normDeg(selected.rotation).round()}°',
+              style: label,
+            ),
+            ASlider(
+              value: _normDeg(selected.rotation),
+              min: -180,
+              max: 180,
+              onChanged: sending
+                  ? null
+                  : (v) => setState(() {
+                      selected.rotation = v * math.pi / 180;
+                      _touch();
+                    }),
+            ),
+            if (selected is _TextLayer) ...[
+              Text('Tamaño  ${selected.fontSize.round()}', style: label),
+              ASlider(
+                value: selected.fontSize.clamp(12, 80),
+                min: 12,
+                max: 80,
+                onChanged: sending
+                    ? null
+                    : (v) => setState(() {
+                        selected.fontSize = v;
+                        _layoutText(selected);
+                        _touch();
+                      }),
+              ),
+              const SizedBox(height: 4),
+              Text('Color', style: label),
+              const SizedBox(height: 8),
+              ColorPickerField(
+                value: selected.color,
+                onChanged: (c) => setState(() {
+                  selected.color = c;
+                  _touch();
+                }),
+              ),
+            ],
+          ],
+          const SizedBox(height: 20),
+          Text('Fondo', style: label),
+          const SizedBox(height: 8),
+          ColorPickerField(
+            value: _bg,
+            onChanged: (c) => setState(() {
+              _bg = c;
+              _touch();
+            }),
+          ),
+          if (sending) ...[
+            const SizedBox(height: 20),
+            AProgressBar(
+              value: _progress,
+              height: 2,
+              color: V.text,
+              trackColor: V.border,
+            ),
+          ],
+        ],
+      ),
+    );
+    final w5 = Padding(
+      padding: insetBottom(context, const EdgeInsets.fromLTRB(20, 8, 20, 16)),
+      child: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: AButton(
+          onPressed: widget.canSend && !sending ? _send : null,
+          child: Text(
+            !widget.canSend
+                ? 'Conectá la hebilla'
+                : (sending ? 'Enviando…' : 'Enviar al display'),
+          ),
+        ),
+      ),
+    );
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(bottom: selected is _TextLayer ? 68 : 0),
+          child: isLandscape(context)
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: SingleChildScrollView(
+                        child: Column(children: [w0, w1, w2]),
+                      ),
+                    ),
+                    Expanded(flex: 6, child: Column(children: [w4, w5])),
+                  ],
+                )
+              : Column(children: [w0, w1, w2, w3, w4, w5]),
         ),
         if (selected is _TextLayer)
           Positioned(
@@ -534,7 +532,7 @@ class _EditTabState extends State<EditTab> {
             bottom: inset,
             child: ColoredBox(
               color: V.bg,
-              child: TextField(
+              child: ATextField(
                 controller: _text,
                 focusNode: _textFocus,
                 enabled: !sending,
@@ -753,7 +751,7 @@ class _LayerChip extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(6),
             border: Border.all(color: selected ? V.cyan : V.border),
-            color: selected ? const Color(0x243AD4FF) : Colors.transparent,
+            color: selected ? const Color(0x243AD4FF) : const Color(0x00000000),
           ),
           child: Text(
             label,
@@ -777,19 +775,17 @@ class _Tool extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
-      child: IconButton(
+      child: AIconButton(
+        outline: true,
         tooltip: tip,
         onPressed: onTap,
-        icon: Icon(icon, size: 20),
-        color: V.text,
-        disabledColor: V.dim,
-        style: IconButton.styleFrom(
+        icon: PhosphorIcon(icon, size: 20),
+        unaStyle: (_) => UnaButtonTheme(
           backgroundColor: V.bg,
-          side: const BorderSide(color: V.border),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          minimumSize: const Size(40, 40),
-          fixedSize: const Size(40, 40),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: V.text,
+          decoration: UnaTheme.of(
+            context,
+          ).buttonDecoration(radius: BorderRadius.circular(6)),
         ),
       ),
     );

@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' as m;
+import 'package:una/una.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
@@ -20,6 +21,14 @@ class _Section {
   final IconData icon;
 }
 
+class _Group {
+  const _Group(this.label, this.icon, this.selectedIcon, this.tabs);
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final List<int> tabs;
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -30,18 +39,46 @@ class _HomeScreenState extends State<HomeScreen> {
   final ble = HebillaBle();
   int _tab = 0;
   int _dir = 1;
+  bool _offline = false;
 
   // Futuros scopes: aparecen deshabilitados hasta implementarlos.
   static const _tabs = [
-    _Section('Texto', Icons.text_fields),
-    _Section('Imagen', Icons.image_outlined),
-    _Section('Editar', Icons.edit_outlined),
-    _Section('GIF', Icons.gif),
-    _Section('Dibujo', Icons.brush_outlined),
-    _Section('Juegos', Icons.sports_esports_outlined),
-    _Section('Música', Icons.music_note_outlined),
-    _Section('Efectos', Icons.auto_awesome_outlined),
+    _Section('Texto', PhosphorIconsRegular.textT),
+    _Section('Imagen', PhosphorIconsRegular.image),
+    _Section('Editar', PhosphorIconsRegular.pencilSimple),
+    _Section('GIF', PhosphorIconsRegular.gif),
+    _Section('Dibujo', PhosphorIconsRegular.paintBrush),
+    _Section('Juegos', PhosphorIconsRegular.gameController),
+    _Section('Música', PhosphorIconsRegular.musicNote),
+    _Section('Efectos', PhosphorIconsRegular.sparkle),
   ];
+
+  // Las 8 secciones agrupadas en 4 destinos; los grupos con más de una
+  // sección muestran un selector bajo la barra superior.
+  static const _groups = [
+    _Group('Mostrar', PhosphorIconsRegular.monitor, PhosphorIconsFill.monitor, [
+      0,
+      1,
+      3,
+    ]),
+    _Group(
+      'Crear',
+      PhosphorIconsRegular.paintBrush,
+      PhosphorIconsFill.paintBrush,
+      [2, 4],
+    ),
+    _Group(
+      'Jugar',
+      PhosphorIconsRegular.gameController,
+      PhosphorIconsFill.gameController,
+      [5, 6],
+    ),
+    _Group('Efectos', PhosphorIconsRegular.sparkle, PhosphorIconsFill.sparkle, [
+      7,
+    ]),
+  ];
+
+  int get _group => _groups.indexWhere((g) => g.tabs.contains(_tab));
 
   void _selectTab(int i) {
     if (i == _tab) return;
@@ -63,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final e = ble.error;
     if (e == null || !mounted) return;
     ble.error = null;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e)));
+    UnaToaster.of(context).show(UnaToast(title: Text(e)));
   }
 
   @override
@@ -77,13 +114,265 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: ble,
-      builder: (context, _) => Scaffold(
-        // En Editar el cuerpo no se achica: si no, el teclado se cierra solo.
-        resizeToAvoidBottomInset: _tab != 2,
+      builder: (context, _) {
+        if (isMaterial) return _materialShell();
+        final land = isLandscape(context);
+        if (!ble.connected && !_offline) {
+          return UnaScaffold(
+            body: SafeArea(
+              child: ConnectHome(
+                ble: ble,
+                onSkip: () => setState(() => _offline = true),
+              ),
+            ),
+          );
+        }
+        return UnaScaffold(
+          // En Editar el cuerpo no se achica: si no, el teclado se cierra solo.
+          resizeToAvoidBottomInset: _tab != 2,
+          appBar: UnaAppBar(
+            automaticallyImplyLeading: false,
+            title: land && _groups[_group].tabs.length > 1
+                ? Row(
+                    children: [
+                      const Text('PixelBelt'),
+                      const SizedBox(width: 16),
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 340),
+                          child: UnaSegmentedControl<int>(
+                            value: _tab,
+                            onChanged: _selectTab,
+                            segments: [
+                              for (final i in _groups[_group].tabs)
+                                UnaSegment(
+                                  value: i,
+                                  icon: PhosphorIcon(_tabs[i].icon, size: 16),
+                                  label: Text(_tabs[i].label),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : const Text('PixelBelt'),
+            bottom: !land && _groups[_group].tabs.length > 1
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Semantics(
+                      label: 'Sección',
+                      container: true,
+                      child: UnaSegmentedControl<int>(
+                        value: _tab,
+                        onChanged: _selectTab,
+                        segments: [
+                          for (final i in _groups[_group].tabs)
+                            UnaSegment(
+                              value: i,
+                              icon: PhosphorIcon(_tabs[i].icon, size: 16),
+                              label: Text(_tabs[i].label),
+                            ),
+                        ],
+                      ),
+                    ),
+                  )
+                : null,
+            actions: [
+              ValueListenableBuilder<int?>(
+                valueListenable: ble.battery,
+                builder: (context, pct, _) => pct == null
+                    ? const SizedBox.shrink()
+                    : _BatteryIndicator(pct),
+              ),
+              UnaIconButton.ghost(
+                tooltip: 'Brillo',
+                semanticLabel: 'Brillo',
+                onPressed: ble.connected
+                    ? () => showBrightnessSheet(context, ble)
+                    : null,
+                icon: const PhosphorIcon(PhosphorIconsRegular.sun, size: 20),
+              ),
+              ValueListenableBuilder<AppMode>(
+                valueListenable: themeController,
+                builder: (context, mode, _) => UnaIconButton.ghost(
+                  tooltip: switch (mode) {
+                    AppMode.system => 'Tema: sistema',
+                    AppMode.light => 'Tema: claro',
+                    AppMode.dark => 'Tema: oscuro',
+                  },
+                  semanticLabel: 'Cambiar tema',
+                  onPressed: themeController.cycle,
+                  icon: PhosphorIcon(switch (mode) {
+                    AppMode.system => PhosphorIconsRegular.circleHalf,
+                    AppMode.light => PhosphorIconsRegular.sunHorizon,
+                    AppMode.dark => PhosphorIconsRegular.moon,
+                  }, size: 20),
+                ),
+              ),
+              _StatusPill(
+                connected: ble.connected,
+                onTap: ble.connected
+                    ? ble.disconnect
+                    : () => setState(() => _offline = false),
+              ),
+            ],
+          ),
+          bottomNavigationBar: UnaBottomNavigationBar(
+            selectedIndex: _group,
+            showLabels: !land,
+            onDestinationSelected: (i) => _selectTab(_groups[i].tabs.first),
+            destinations: [
+              for (final g in _groups)
+                UnaNavigationDestination(
+                  icon: PhosphorIcon(g.icon),
+                  selectedIcon: PhosphorIcon(g.selectedIcon),
+                  label: g.label,
+                ),
+            ],
+          ),
+          body: _connected(),
+        );
+      },
+    );
+  }
+
+
+  // Android: Material 3 (app bar pequeña, navigation bar, segmented button).
+  Widget _materialShell() {
+    if (!ble.connected && !_offline) {
+      return m.Scaffold(
         body: SafeArea(
-          child: ble.connected ? _connected() : ConnectHome(ble: ble),
+          child: ConnectHome(
+            ble: ble,
+            onSkip: () => setState(() => _offline = true),
+          ),
         ),
+      );
+    }
+    final group = _groups[_group];
+    final land = isLandscape(context);
+    final seg = m.SegmentedButton<int>(
+      showSelectedIcon: false,
+      selected: {_tab},
+      onSelectionChanged: (v) => _selectTab(v.first),
+      segments: [
+        for (final i in group.tabs)
+          m.ButtonSegment(
+            value: i,
+            icon: PhosphorIcon(_tabs[i].icon, size: 18),
+            label: Text(_tabs[i].label),
+          ),
+      ],
+    );
+    return m.Scaffold(
+      resizeToAvoidBottomInset: _tab != 2,
+      appBar: m.AppBar(
+        title: land && group.tabs.length > 1
+            ? Row(
+                children: [
+                  const Text('PixelBelt'),
+                  const SizedBox(width: 20),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: SizedBox(width: double.infinity, child: seg),
+                    ),
+                  ),
+                ],
+              )
+            : const Text('PixelBelt'),
+        actions: [
+          ValueListenableBuilder<int?>(
+            valueListenable: ble.battery,
+            builder: (context, pct, _) =>
+                pct == null ? const SizedBox.shrink() : _BatteryIndicator(pct),
+          ),
+          m.IconButton(
+            tooltip: 'Brillo',
+            onPressed: ble.connected
+                ? () => showBrightnessSheet(context, ble)
+                : null,
+            icon: const PhosphorIcon(PhosphorIconsRegular.sun),
+          ),
+          ValueListenableBuilder<AppMode>(
+            valueListenable: themeController,
+            builder: (context, mode, _) => m.IconButton(
+              tooltip: switch (mode) {
+                AppMode.system => 'Tema: sistema',
+                AppMode.light => 'Tema: claro',
+                AppMode.dark => 'Tema: oscuro',
+              },
+              onPressed: themeController.cycle,
+              icon: PhosphorIcon(switch (mode) {
+                AppMode.system => PhosphorIconsRegular.circleHalf,
+                AppMode.light => PhosphorIconsRegular.sunHorizon,
+                AppMode.dark => PhosphorIconsRegular.moon,
+              }),
+            ),
+          ),
+          m.IconButton(
+            tooltip: ble.connected
+                ? 'Conectado · desconectar'
+                : 'Sin conexión · volver',
+            onPressed: ble.connected
+                ? ble.disconnect
+                : () => setState(() => _offline = false),
+            icon: PhosphorIcon(
+              ble.connected
+                  ? PhosphorIconsRegular.bluetoothConnected
+                  : PhosphorIconsRegular.bluetoothSlash,
+              color: ble.connected ? V.green : null,
+            ),
+          ),
+        ],
+        bottom: !land && group.tabs.length > 1
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(56),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: SizedBox(width: double.infinity, child: seg),
+                ),
+              )
+            : null,
       ),
+      bottomNavigationBar: land
+          ? null
+          : m.NavigationBar(
+              selectedIndex: _group,
+              onDestinationSelected: (i) => _selectTab(_groups[i].tabs.first),
+              destinations: [
+                for (final g in _groups)
+                  m.NavigationDestination(
+                    icon: PhosphorIcon(g.icon),
+                    selectedIcon: PhosphorIcon(g.selectedIcon),
+                    label: g.label,
+                  ),
+              ],
+            ),
+      body: land
+          ? Row(
+              children: [
+                m.NavigationRail(
+                  selectedIndex: _group,
+                  labelType: m.NavigationRailLabelType.all,
+                  minWidth: 80,
+                  onDestinationSelected: (i) =>
+                      _selectTab(_groups[i].tabs.first),
+                  destinations: [
+                    for (final g in _groups)
+                      m.NavigationRailDestination(
+                        icon: PhosphorIcon(g.icon),
+                        selectedIcon: PhosphorIcon(g.selectedIcon),
+                        label: Text(g.label),
+                      ),
+                  ],
+                ),
+                const m.VerticalDivider(width: 1),
+                Expanded(child: _connected()),
+              ],
+            )
+          : _connected(),
     );
   }
 
@@ -92,20 +381,20 @@ class _HomeScreenState extends State<HomeScreen> {
     final page = switch (_tab) {
       1 => ImageTab(
         onSend: (d, p) => ble.sendImage(d, onProgress: p),
-        canSend: true,
+        canSend: ble.connected,
       ),
       2 => EditTab(
         onSend: (d, p) => ble.sendImage(d, onProgress: p),
-        canSend: true,
+        canSend: ble.connected,
       ),
       3 => GifTab(
         onSend: (f, d, p) => ble.sendGif(f, d, onProgress: p),
         lastError: () => ble.lastError,
-        canSend: true,
+        canSend: ble.connected,
       ),
       4 => DrawTab(
         onSend: (d, p) => ble.sendImage(d, onProgress: p),
-        canSend: true,
+        canSend: ble.connected,
         ble: ble,
       ),
       5 => GamesTab(ble: ble),
@@ -114,102 +403,46 @@ class _HomeScreenState extends State<HomeScreen> {
       _ => TextTab(
         onSend: ble.send,
         onSendImage: (d, p) => ble.sendImage(d, onProgress: p),
-        canSend: true,
+        canSend: ble.connected,
       ),
     };
 
-    return Column(
-      children: [
-        _Header(ble: ble),
-        _SectionTabs(
-          tabs: _tabs,
-          index: _tab,
-          enabled: const {0, 1, 2, 3, 4, 5, 6, 7},
-          onTap: _selectTab,
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: ClipRect(
-            child: TweenAnimationBuilder<double>(
-              key: ValueKey(_tab),
-              tween: Tween(begin: reduce ? 1 : 0, end: 1),
-              duration: reduce
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: page,
-              ),
-              builder: (context, t, child) => Opacity(
-                opacity: t,
-                child: Transform.translate(
-                  offset: Offset((1 - t) * 16 * _dir, 0),
-                  child: child,
-                ),
-              ),
-            ),
+    return ClipRect(
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey(_tab),
+        tween: Tween(begin: reduce ? 1 : 0, end: 1),
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: page,
+        builder: (context, t, child) => Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset((1 - t) * 16 * _dir, 0),
+            child: child,
           ),
         ),
-      ],
+      ),
     );
   }
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.ble});
-  final HebillaBle ble;
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.connected, required this.onTap});
+  final bool connected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-      child: Row(
-        children: [
-          const Text(
-            'PixelBelt',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const Spacer(),
-          ValueListenableBuilder<int?>(
-            valueListenable: ble.battery,
-            builder: (context, pct, _) =>
-                pct == null ? const SizedBox.shrink() : _BatteryIndicator(pct),
-          ),
-          IconButton(
-            tooltip: 'Brillo',
-            onPressed: () => showBrightnessSheet(context, ble),
-            icon: const Icon(Icons.wb_sunny_outlined, size: 20),
-            color: V.text,
-          ),
-          const SizedBox(width: 4),
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: ble.disconnect,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: V.border),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: const BoxDecoration(
-                      color: V.green,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text('Conectado', style: TextStyle(fontSize: 12)),
-                ],
-              ),
-            ),
-          ),
-        ],
+    return UnaIconButton.ghost(
+      tooltip: connected ? 'Conectado · desconectar' : 'Sin conexión · volver',
+      semanticLabel: connected ? 'Desconectar' : 'Sin conexión',
+      onPressed: onTap,
+      icon: PhosphorIcon(
+        connected
+            ? PhosphorIconsRegular.bluetoothConnected
+            : PhosphorIconsRegular.bluetoothSlash,
+        size: 20,
+        color: connected ? V.green : V.dim,
       ),
     );
   }
@@ -235,13 +468,13 @@ class _BatteryIndicator extends StatelessWidget {
         ? 1
         : 0;
     const icons = [
-      Icons.battery_0_bar,
-      Icons.battery_1_bar,
-      Icons.battery_2_bar,
-      Icons.battery_3_bar,
-      Icons.battery_4_bar,
-      Icons.battery_5_bar,
-      Icons.battery_6_bar,
+      PhosphorIconsRegular.batteryEmpty,
+      PhosphorIconsRegular.batteryWarning,
+      PhosphorIconsRegular.batteryLow,
+      PhosphorIconsRegular.batteryLow,
+      PhosphorIconsRegular.batteryMedium,
+      PhosphorIconsRegular.batteryHigh,
+      PhosphorIconsRegular.batteryFull,
     ];
     final low = pct <= 15;
     final color = low ? V.heart : V.muted;
@@ -253,220 +486,11 @@ class _BatteryIndicator extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icons[bars], size: 20, color: color),
+            PhosphorIcon(icons[bars], size: 20, color: color),
             Text('$pct%', style: TextStyle(fontSize: 12, color: color)),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SectionTabs extends StatefulWidget {
-  const _SectionTabs({
-    required this.tabs,
-    required this.index,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final List<_Section> tabs;
-  final int index;
-  final Set<int> enabled;
-  final ValueChanged<int> onTap;
-
-  @override
-  State<_SectionTabs> createState() => _SectionTabsState();
-}
-
-class _SectionTabsState extends State<_SectionTabs> {
-  late final List<GlobalKey> _keys = List.generate(
-    widget.tabs.length,
-    (_) => GlobalKey(),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _reveal(animate: false),
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _SectionTabs old) {
-    super.didUpdateWidget(old);
-    if (old.index != widget.index) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _reveal(animate: true),
-      );
-    }
-  }
-
-  void _reveal({required bool animate}) {
-    final target = _keys[widget.index].currentContext;
-    if (target == null || !target.mounted) return;
-    final reduce = MediaQuery.disableAnimationsOf(target);
-    Scrollable.ensureVisible(
-      target,
-      alignment: 0.5,
-      duration: animate && !reduce
-          ? const Duration(milliseconds: 280)
-          : Duration.zero,
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      label: 'Secciones',
-      child: SizedBox(
-        height: 52,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          children: [
-            for (var i = 0; i < widget.tabs.length; i++)
-              _SectionChip(
-                key: _keys[i],
-                section: widget.tabs[i],
-                selected: i == widget.index,
-                enabled: widget.enabled.contains(i),
-                onTap: () => widget.onTap(i),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionChip extends StatefulWidget {
-  const _SectionChip({
-    super.key,
-    required this.section,
-    required this.selected,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final _Section section;
-  final bool selected;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  State<_SectionChip> createState() => _SectionChipState();
-}
-
-class _SectionChipState extends State<_SectionChip> {
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (!widget.enabled || _pressed == value) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final duration = reduce ? Duration.zero : const Duration(milliseconds: 180);
-    final color = !widget.enabled
-        ? V.dim
-        : widget.selected
-        ? V.cyan
-        : V.muted;
-
-    return Semantics(
-      button: true,
-      selected: widget.selected,
-      enabled: widget.enabled,
-      excludeSemantics: true,
-      label: widget.enabled
-          ? widget.section.label
-          : '${widget.section.label}, disponible pronto',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: widget.enabled ? (_) => _setPressed(true) : null,
-        onTapUp: widget.enabled ? (_) => _setPressed(false) : null,
-        onTapCancel: widget.enabled ? () => _setPressed(false) : null,
-        onTap: widget.enabled
-            ? () {
-                HapticFeedback.selectionClick();
-                widget.onTap();
-              }
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: AnimatedScale(
-            scale: _pressed && !reduce ? 0.96 : 1,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOut,
-            child: AnimatedContainer(
-              duration: duration,
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: widget.selected
-                    ? const Color(0x243AD4FF)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: widget.selected ? V.cyan : Colors.transparent,
-                ),
-              ),
-              child: AnimatedDefaultTextStyle(
-                duration: duration,
-                curve: Curves.easeOutCubic,
-                style: TextStyle(
-                  fontFamily: 'Silkscreen',
-                  fontSize: 13,
-                  fontWeight: widget.selected
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                  color: color,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _StyleIcon(widget.section.icon),
-                    const SizedBox(width: 6),
-                    Text(widget.section.label),
-                    if (!widget.enabled) ...[
-                      const SizedBox(width: 6),
-                      const Text(
-                        'pronto',
-                        style: TextStyle(
-                          fontFamily: 'Silkscreen',
-                          fontSize: 10,
-                          color: V.dim,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StyleIcon extends StatelessWidget {
-  const _StyleIcon(this.icon);
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Icon(
-      icon,
-      size: 15,
-      color: DefaultTextStyle.of(context).style.color,
     );
   }
 }

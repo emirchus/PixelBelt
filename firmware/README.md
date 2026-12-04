@@ -37,3 +37,7 @@ También se puede abrir el emparejamiento con `{"c":"pair"}` y olvidar celulares
 - Imagen de 320×170 y GIFs de hasta 60 cuadros de 160×85, en paleta de 256 colores (la app los reduce), dibujados al doble.
 - Juegos: snake, pong, dino, flappy y Doom. El celular manda las teclas. Doom lee `/doom1.wad` (shareware, 4 MB) de LittleFS; la vista queda en la hebilla y la barra de estado y los efectos salen por BLE al celular. La partición de 16 MB le deja sitio al wad; al flashear esta tabla se borra lo que había en la flash (imagen y GIF). Copiá el wad a `firmware/data/doom1.wad` y subilo con `pio run -t uploadfs`.
 - Dibujo en vivo y el marco del reproductor que arma la app.
+
+## Tama (Shedinja)
+
+`src/shedinja.h` se genera con `tools/gen_shedinja.py` a partir de las hojas de sprites de [PMDCollab/SpriteCollab](https://github.com/PMDCollab/SpriteCollab) (#292, CC BY-NC). La lógica de cuidado (stats, ticks, sueño) está adaptada de [TamaPoke](https://github.com/socquique/TamaPoke) (CC BY-NC-SA 4.0): uso no comercial.

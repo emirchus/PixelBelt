@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 
 import '../audio/doom_speaker.dart';
 import '../audio/game_sfx.dart';
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 
 /// Juegos: corren en la hebilla. Acá se elige y se manda el control.
 class GamesTab extends StatefulWidget {
@@ -22,6 +23,7 @@ class _GamesTabState extends State<GamesTab>
     with SingleTickerProviderStateMixin {
   String? _playing;
   String? _starting;
+  var _preview = false;
   late final AnimationController _clock;
   final _sfx = GameSfx();
   final _doomAudio = DoomSpeaker();
@@ -75,11 +77,15 @@ class _GamesTabState extends State<GamesTab>
 
   Future<void> _play(String game) async {
     if (_starting != null) return;
+    HapticFeedback.selectionClick();
     if (!ble.connected) {
-      _toast('Conectá la hebilla');
+      _clock.stop();
+      setState(() {
+        _preview = true;
+        _playing = game;
+      });
       return;
     }
-    HapticFeedback.selectionClick();
     _hear = false;
     setState(() => _starting = game);
     if (game == 'doom') {
@@ -109,6 +115,14 @@ class _GamesTabState extends State<GamesTab>
   }
 
   Future<void> _exit() async {
+    if (_preview) {
+      _clock.repeat();
+      setState(() {
+        _preview = false;
+        _playing = null;
+      });
+      return;
+    }
     _hear = false;
     ble.onDoomPcm = null;
     await _doomAudio.stop();
@@ -120,7 +134,7 @@ class _GamesTabState extends State<GamesTab>
   }
 
   void _toast(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    showToast(context, text);
   }
 
   @override
@@ -130,26 +144,31 @@ class _GamesTabState extends State<GamesTab>
   Widget _menu() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 10),
+      Padding(
+        padding: insetTop(context, const EdgeInsets.fromLTRB(16, 12, 16, 10)),
         child: Text(
-          'Se juegan en la hebilla. Acá solo controlás.',
+          ble.connected
+              ? 'Se juegan en la hebilla. Acá solo controlás.'
+              : 'Sin hebilla: podés abrirlos para ver los controles.',
           style: TextStyle(color: V.dim, fontSize: 12),
         ),
       ),
       Expanded(
         child: GridView.count(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          crossAxisCount: 2,
+          padding: insetBottom(
+            context,
+            const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          ),
+          crossAxisCount: isLandscape(context) ? 4 : 2,
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
-          childAspectRatio: 0.74,
+          childAspectRatio: isLandscape(context) ? 0.86 : 0.74,
           children: [
             for (final g in _games)
               _GameTile(
                 game: g,
                 clock: _clock,
-                enabled: ble.connected,
+                enabled: true,
                 busy: _starting == g.id,
                 onTap: () => _play(g.id),
               ),
@@ -162,87 +181,207 @@ class _GamesTabState extends State<GamesTab>
   Widget _controller() {
     final g = _games.firstWhere((e) => e.id == _playing);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: insetBottom(
+        context,
+        insetTop(context, const EdgeInsets.fromLTRB(16, 12, 16, 16)),
+      ),
       child: ValueListenableBuilder<bool>(
         valueListenable: ble.gameOver,
-        builder: (_, over, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                _Screen(game: g, t: 0, width: 52, height: 36),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    g.title,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
+        builder: (_, over, _) => isLandscape(context)
+            ? _landscape(g, over)
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ..._top(g, over),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: _Controls(
+                      game: g,
+                      over: over,
+                      onKey: ble.sendKey,
+                      onPress: (key) => _sfx.press(g.id, key, over: over),
                     ),
                   ),
-                ),
-                OutlinedButton(onPressed: _exit, child: const Text('Salir')),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (g.id == 'doom') ...[
-              ValueListenableBuilder<DoomHud?>(
-                valueListenable: ble.doomHud,
-                builder: (_, hud, _) => AspectRatio(
-                  aspectRatio: 320 / 32,
-                  child: DecoratedBox(
-                    decoration: const BoxDecoration(color: Color(0xFF000000)),
-                    child: hud == null
-                        ? const SizedBox.expand()
-                        : CustomPaint(
-                            painter: _DoomHudPainter(hud),
-                            size: Size.infinite,
-                          ),
-                  ),
-                ),
+                ],
               ),
-              const SizedBox(height: 8),
+      ),
+    );
+  }
+
+  List<Widget> _top(_Game g, bool over) => [
+    Row(
+      children: [
+        _Screen(game: g, t: 0, width: 56, height: 40),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                g.hint,
-                textAlign: TextAlign.center,
+                g.title,
                 style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.35,
-                  color: V.muted,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
                 ),
               ),
-            ]
-            else
-              ValueListenableBuilder<String>(
-                valueListenable: ble.score,
-                builder: (_, score, _) => Column(
-                  children: [
-                    _ScoreBoard(game: g, score: score, over: over),
-                    const SizedBox(height: 10),
-                    Text(
-                      _hint(g, over, score),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.35,
-                        color: over ? V.heart : V.muted,
-                      ),
-                    ),
-                  ],
-                ),
+              const SizedBox(height: 4),
+              _StatusChip(
+                text: _preview ? 'Vista previa' : 'En la hebilla',
+                color: _preview ? V.muted : g.accent,
               ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: _Controls(
+            ],
+          ),
+        ),
+        AButton.outline(onPressed: _exit, child: const Text('Salir')),
+      ],
+    ),
+    const SizedBox(height: 14),
+    if (g.id == 'doom') ...[
+      ValueListenableBuilder<DoomHud?>(
+        valueListenable: ble.doomHud,
+        builder: (_, hud, _) => AspectRatio(
+          aspectRatio: 320 / 32,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(color: Color(0xFF000000)),
+            child: hud == null
+                ? const SizedBox.expand()
+                : CustomPaint(
+                    painter: _DoomHudPainter(hud),
+                    size: Size.infinite,
+                  ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        g.hint,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 12, height: 1.35, color: V.muted),
+      ),
+    ] else
+      ValueListenableBuilder<String>(
+        valueListenable: ble.score,
+        builder: (_, score, _) => Column(
+          children: [
+            _SwipeKeys(
+              enabled: g.id == 'snake',
+              onKey: (k) {
+                ble.sendKey(k);
+                _sfx.press(g.id, k, over: over);
+              },
+              child: _GameScreen(
                 game: g,
                 over: over,
-                onKey: ble.sendKey,
-                onPress: (key) => _sfx.press(g.id, key, over: over),
+                child: g.id == 'tama'
+                    ? null
+                    : _ScoreBoard(game: g, score: score, over: over),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _hint(g, over, score),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: over ? V.heart : V.muted,
               ),
             ),
           ],
         ),
       ),
+  ];
+
+  Widget _landscape(_Game g, bool over) {
+    final keys = ble.sendKey;
+    void press(int k) => _sfx.press(g.id, k, over: over);
+    Widget pad(Widget Function(double size) build) => LayoutBuilder(
+      builder: (context, c) => Center(
+        child: build(math.min(c.maxHeight, c.maxWidth).clamp(96.0, 200.0)),
+      ),
+    );
+    final jump = _JumpPad(
+      label: over ? 'REINTENTAR' : (g.id == 'dino' ? 'SALTAR' : 'ALETEAR'),
+      hint: over ? 'tocá de nuevo' : 'tocá en cualquier parte',
+      onDown: () {
+        press(5);
+        keys(5);
+      },
+    );
+    final a = pad(
+      (s) => _PadButton(
+        label: 'A',
+        size: s * 0.7,
+        circle: true,
+        primary: over,
+        onDown: () => keys(5),
+        onPress: () => press(5),
+      ),
+    );
+    final (Widget left, Widget right) = switch (g.id) {
+      'doom' => (
+        _Stick(onKey: keys, onPress: press),
+        _DoomActions(onKey: keys, onPress: press),
+      ),
+      'dino' || 'flappy' => (jump, jump),
+      'pong' => (_PaddleSlider(onKey: keys, onPress: press), a),
+      _ => (pad((s) => _DirPad(onKey: keys, onPress: press, size: s)), a),
+    };
+    final extra = g.id == 'doom'
+        ? [
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 44,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _PadButton(
+                      label: 'ENTER',
+                      onDown: () => keys(7),
+                      onPress: () => press(7),
+                      repeat: true,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _PadButton(
+                      label: 'MENÚ',
+                      onDown: () => keys(8),
+                      onPress: () => press(8),
+                      repeat: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ]
+        : const <Widget>[];
+    final center = Center(
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [..._top(g, over), ...extra],
+        ),
+      ),
+    );
+    if (g.id == 'tama') {
+      return Row(
+        children: [
+          Expanded(flex: 5, child: center),
+          const SizedBox(width: 16),
+          Expanded(flex: 6, child: _TamaPanel(onKey: keys)),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(flex: 4, child: left),
+        const SizedBox(width: 12),
+        Expanded(flex: 6, child: center),
+        const SizedBox(width: 12),
+        Expanded(flex: 4, child: right),
+      ],
     );
   }
 }
@@ -279,7 +418,7 @@ final _games = <_Game>[
     id: 'snake',
     title: 'Snake',
     blurb: 'Comé y crecé',
-    hint: 'Las flechas giran. A reinicia si perdés.',
+    hint: 'Deslizá o usá las flechas para girar. A reinicia si perdés.',
     overHint: 'Te mordiste. A para reiniciar.',
     accent: V.cyan,
     paint: _paintSnake,
@@ -306,7 +445,7 @@ final _games = <_Game>[
     id: 'pong',
     title: 'Pong',
     blurb: 'Al primero en 7',
-    hint: 'Mantené arriba o abajo. Vos a la izquierda.',
+    hint: 'Arrastrá la perilla: arriba sube, abajo baja. Vos a la izquierda.',
     overHint: 'A para la revancha.',
     accent: V.magenta,
     paint: _paintPong,
@@ -319,6 +458,15 @@ final _games = <_Game>[
     overHint: '',
     accent: V.heart,
     paint: _paintDoom,
+  ),
+  _Game(
+    id: 'tama',
+    title: 'Tama',
+    blurb: 'Cuidá a Shedinja',
+    hint: 'Cuidalo desde acá: comer, jugar, dormir y bañar.',
+    overHint: '',
+    accent: V.heart,
+    paint: _paintTama,
   ),
 ];
 
@@ -391,14 +539,7 @@ class _GameTileState extends State<_GameTile> {
                           top: 8,
                           right: 8,
                           child: widget.busy
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: V.cyan,
-                                  ),
-                                )
+                              ? ASpinner(size: 16, color: V.cyan)
                               : const _PlayBadge(),
                         ),
                       ],
@@ -423,7 +564,7 @@ class _GameTileState extends State<_GameTile> {
                           g.blurb,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: V.muted,
                             fontSize: 11,
                             height: 1.2,
@@ -474,6 +615,59 @@ class _PlayMark extends CustomPainter {
   bool shouldRepaint(_PlayMark oldDelegate) => false;
 }
 
+/// Pantalla de la hebilla (320×170) con la escena del juego de fondo.
+class _GameScreen extends StatelessWidget {
+  const _GameScreen({required this.game, required this.over, this.child});
+  final _Game game;
+  final bool over;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: over ? V.heart : V.borderHi),
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(15),
+      child: AspectRatio(
+        aspectRatio: 320 / 170,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CustomPaint(painter: _ScenePainter(game.paint, 0.35)),
+            if (child != null)
+              Align(
+                alignment: Alignment.topCenter,
+                child: Padding(padding: const EdgeInsets.all(10), child: child),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.text, required this.color});
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 6),
+      Text(text, style: TextStyle(fontSize: 11, color: V.muted)),
+    ],
+  );
+}
+
 class _Screen extends StatelessWidget {
   const _Screen({
     required this.game,
@@ -520,38 +714,46 @@ class _ScoreBoard extends StatelessWidget {
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
       decoration: BoxDecoration(
         color: const Color(0xFF090812),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: over ? V.heart : game.accent.withValues(alpha: 0.85),
         ),
       ),
       child: pong
-          ? Row(
-              children: [
-                Expanded(
-                  child: _pongSide('Vos', you, !over || won ? V.cyan : V.heart),
-                ),
-                Container(width: 1, height: 42, color: V.border),
-                Expanded(
-                  child: _pongSide(
-                    'Máquina',
-                    cpu,
-                    !over || lost ? V.magenta : V.heart,
+          ? SizedBox(
+              width: 240,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _pongSide(
+                      'Vos',
+                      you,
+                      !over || won ? V.cyan : V.heart,
+                    ),
                   ),
-                ),
-              ],
+                  Container(width: 1, height: 42, color: V.border),
+                  Expanded(
+                    child: _pongSide(
+                      'Máquina',
+                      cpu,
+                      !over || lost ? V.magenta : V.heart,
+                    ),
+                  ),
+                ],
+              ),
             )
           : Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(over ? 'GAME OVER' : 'PUNTOS', style: label),
                 const SizedBox(height: 2),
                 Text(
                   score,
                   style: TextStyle(
-                    fontSize: 44,
+                    fontSize: 36,
                     height: 1.05,
                     fontWeight: FontWeight.w700,
                     color: over ? V.heart : V.text,
@@ -563,6 +765,7 @@ class _ScoreBoard extends StatelessWidget {
   }
 
   Widget _pongSide(String caption, String value, Color color) => Column(
+    mainAxisSize: MainAxisSize.min,
     children: [
       Text(caption, style: label),
       const SizedBox(height: 2),
@@ -595,6 +798,7 @@ class _Controls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return switch (game.id) {
+      'tama' => _TamaPanel(onKey: onKey),
       'doom' => Column(
         children: [
           SizedBox(
@@ -621,48 +825,20 @@ class _Controls extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, c) {
-                const gap = 8.0;
-                var s = math.min(56.0, (c.maxHeight - gap * 2) / 3);
-                final need = s * 3 + gap * 2 + 12 + s * 1.35;
-                if (need > c.maxWidth) {
-                  s = (c.maxWidth - gap * 2 - 12) / 4.35;
-                }
-                s = s.clamp(32.0, 56.0);
-                return Row(
-                  children: [
-                    _DPad(onKey: onKey, onPress: onPress, size: s),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: _PadButton(
-                              label: 'DISPARO',
-                              primary: true,
-                              onDown: () => onKey(5),
-                              onPress: () => onPress(5),
-                              repeat: true,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Expanded(
-                            child: _PadButton(
-                              label: 'USAR',
-                              onDown: () => onKey(6),
-                              onPress: () => onPress(6),
-                              repeat: true,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: _Stick(onKey: onKey, onPress: onPress),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 4,
+                  child: _DoomActions(onKey: onKey, onPress: onPress),
+                ),
+              ],
             ),
           ),
         ],
@@ -678,25 +854,9 @@ class _Controls extends StatelessWidget {
       'pong' => Column(
         children: [
           Expanded(
-            child: _PadButton(
-              arrow: _Dir.up,
-              label: 'ARRIBA',
-              onDown: () => onKey(1),
-              onPress: () => onPress(1),
-              repeat: true,
-            ),
+            child: _PaddleSlider(onKey: onKey, onPress: onPress),
           ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: _PadButton(
-              arrow: _Dir.down,
-              label: 'ABAJO',
-              onDown: () => onKey(2),
-              onPress: () => onPress(2),
-              repeat: true,
-            ),
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           SizedBox(
             height: 52,
             child: _PadButton(
@@ -723,7 +883,11 @@ class _Controls extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _DPad(onKey: onKey, onPress: onPress, size: s),
+                  _DirPad(
+                    onKey: onKey,
+                    onPress: onPress,
+                    size: s * 3 + gap * 2,
+                  ),
                   _PadButton(
                     label: 'A',
                     size: a,
@@ -742,46 +906,578 @@ class _Controls extends StatelessWidget {
   }
 }
 
-class _DPad extends StatelessWidget {
-  const _DPad({required this.onKey, required this.onPress, this.size = 60});
-  final void Function(int) onKey;
-  final void Function(int) onPress;
-  final double size;
+class _TamaPanel extends StatelessWidget {
+  const _TamaPanel({required this.onKey});
+  final void Function(int key) onKey;
 
   @override
   Widget build(BuildContext context) {
-    final s = size;
-    const gap = 8.0;
-    Widget b(_Dir dir, int k) => _PadButton(
-      arrow: dir,
-      size: s,
-      onDown: () => onKey(k),
-      onPress: () => onPress(k),
-      repeat: true,
+    final ble = context.findAncestorStateOfType<_GamesTabState>()!.ble;
+    return ValueListenableBuilder<List<int>?>(
+      valueListenable: ble.tama,
+      builder: (context, t, _) {
+        final sleeping = t != null && t[6] == 1;
+        Widget bar(String name, int i, Color c) {
+          final v = t == null ? 0 : t[i];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                SizedBox(width: 78, child: Text(name, style: label)),
+                Expanded(
+                  child: AProgressBar(
+                    value: v / 100,
+                    height: 10,
+                    color: v > 25 ? c : V.heart,
+                    trackColor: V.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                SizedBox(
+                  width: 36,
+                  child: Text('$v', textAlign: TextAlign.end, style: label),
+                ),
+              ],
+            ),
+          );
+        }
+
+        Widget btn(String text, int key, {bool primary = false}) => Expanded(
+          child: _PadButton(
+            label: text,
+            primary: primary,
+            onDown: () => onKey(key),
+          ),
+        );
+
+        return Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(t == null ? 'Nivel –' : 'Nivel ${t[5]}', style: label),
+                Text(
+                  t == null
+                      ? ''
+                      : [
+                          if (sleeping) 'Durmiendo',
+                          if (t[4] > 0) 'Popó x${t[4]}',
+                        ].join(' · '),
+                  style: label,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            bar('Comida', 0, V.cyan),
+            bar('Ánimo', 1, V.magenta),
+            bar('Energía', 2, V.text),
+            bar('Limpieza', 3, V.cyan),
+            const SizedBox(height: 4),
+            Expanded(
+              child: Row(
+                children: [
+                  btn('COMER', 9, primary: true),
+                  const SizedBox(width: 10),
+                  btn('JUGAR', 10),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: Row(
+                children: [
+                  btn(sleeping ? 'DESPERTAR' : 'DORMIR', 11),
+                  const SizedBox(width: 10),
+                  btn('BAÑAR', 12),
+                  const SizedBox(width: 10),
+                  btn('MIMAR', 13),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
-    return SizedBox(
-      width: s * 3 + gap * 2,
-      height: s * 3 + gap * 2,
-      child: Stack(
+  }
+}
+
+/// Mantiene las teclas activas y las repite mientras el dedo siga apoyado.
+class _DoomActions extends StatelessWidget {
+  const _DoomActions({required this.onKey, required this.onPress});
+  final void Function(int) onKey, onPress;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final d = math.min(math.min(c.maxWidth * 0.78, c.maxHeight * 0.5), 140.0);
+      final u = d * 0.66;
+      return Stack(
         children: [
-          Positioned(left: s + gap, top: 0, child: b(_Dir.up, 1)),
-          Positioned(left: s + gap, top: (s + gap) * 2, child: b(_Dir.down, 2)),
-          Positioned(left: 0, top: s + gap, child: b(_Dir.left, 3)),
           Positioned(
-            left: (s + gap) * 2,
-            top: s + gap,
-            child: b(_Dir.right, 4),
+            right: 0,
+            bottom: 4,
+            child: _PadButton(
+              label: 'DISPARO',
+              size: d,
+              circle: true,
+              primary: true,
+              onDown: () => onKey(5),
+              onPress: () => onPress(5),
+              repeat: true,
+            ),
+          ),
+          Positioned(
+            right: math.min(d * 0.7, c.maxWidth - u),
+            bottom: d + 14,
+            child: _PadButton(
+              label: 'USAR',
+              size: u,
+              circle: true,
+              onDown: () => onKey(6),
+              onPress: () => onPress(6),
+              repeat: true,
+            ),
           ),
         ],
+      );
+    },
+  );
+}
+
+/// Mantiene las teclas activas y las repite mientras el dedo siga apoyado.
+class _KeyHold {
+  _KeyHold(this.onKey, this.onPress);
+  final void Function(int) onKey, onPress;
+  var _keys = <int>{};
+  Timer? _timer;
+
+  void set(Set<int> next) {
+    final added = next.difference(_keys);
+    if (added.isNotEmpty) HapticFeedback.selectionClick();
+    for (final k in added) {
+      onPress(k);
+      onKey(k);
+    }
+    _keys = next;
+    if (next.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _timer ??= Timer.periodic(const Duration(milliseconds: 40), (_) {
+        for (final k in _keys) {
+          onKey(k);
+        }
+      });
+    }
+  }
+
+  void dispose() => _timer?.cancel();
+}
+
+/// Cruceta de un solo toque: la dirección cambia al arrastrar, sin levantar.
+class _DirPad extends StatefulWidget {
+  const _DirPad({
+    required this.onKey,
+    required this.onPress,
+    required this.size,
+  });
+  final void Function(int) onKey, onPress;
+  final double size;
+
+  @override
+  State<_DirPad> createState() => _DirPadState();
+}
+
+class _DirPadState extends State<_DirPad> {
+  late final _hold = _KeyHold(widget.onKey, widget.onPress);
+  int? _pointer;
+  Offset _v = Offset.zero;
+  int? _dir;
+
+  @override
+  void dispose() {
+    _hold.dispose();
+    super.dispose();
+  }
+
+  void _update(Offset local) {
+    final r = widget.size / 2;
+    final v = local - Offset(r, r);
+    int? dir;
+    if (v.distance > r * 0.22) {
+      dir = v.dx.abs() > v.dy.abs() ? (v.dx > 0 ? 4 : 3) : (v.dy > 0 ? 2 : 1);
+    }
+    if (dir != _dir) _hold.set({?dir});
+    setState(() {
+      _dir = dir;
+      _v = v.distance == 0 ? v : v / v.distance * math.min(v.distance, r);
+    });
+  }
+
+  void _end() {
+    _pointer = null;
+    _hold.set({});
+    setState(() {
+      _dir = null;
+      _v = Offset.zero;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    final cell = s * 0.34;
+    Widget arrow(_Dir d, int key, Alignment at) => Align(
+      alignment: at,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 80),
+        width: cell,
+        height: cell,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: _dir == key ? V.cyan.withValues(alpha: 0.28) : null,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: _PixelArrow(d),
+      ),
+    );
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        if (_pointer != null) return;
+        _pointer = e.pointer;
+        HapticFeedback.lightImpact();
+        _update(e.localPosition);
+      },
+      onPointerMove: (e) {
+        if (e.pointer == _pointer) _update(e.localPosition);
+      },
+      onPointerUp: (e) {
+        if (e.pointer == _pointer) _end();
+      },
+      onPointerCancel: (e) {
+        if (e.pointer == _pointer) _end();
+      },
+      child: Container(
+        width: s,
+        height: s,
+        decoration: BoxDecoration(
+          color: V.surface,
+          shape: BoxShape.circle,
+          border: Border.all(color: _dir == null ? V.borderHi : V.cyan),
+          boxShadow: [BoxShadow(color: V.border, offset: const Offset(0, 3))],
+        ),
+        child: Stack(
+          children: [
+            arrow(_Dir.up, 1, Alignment.topCenter),
+            arrow(_Dir.down, 2, Alignment.bottomCenter),
+            arrow(_Dir.left, 3, Alignment.centerLeft),
+            arrow(_Dir.right, 4, Alignment.centerRight),
+            Center(
+              child: Transform.translate(
+                offset: _v * 0.25,
+                child: Container(
+                  width: s * 0.26,
+                  height: s * 0.26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _dir == null
+                        ? V.border
+                        : V.cyan.withValues(alpha: 0.5),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
+/// Stick flotante: aparece donde apoyás el pulgar. Combina avance y giro.
+class _Stick extends StatefulWidget {
+  const _Stick({required this.onKey, required this.onPress});
+  final void Function(int) onKey, onPress;
+
+  @override
+  State<_Stick> createState() => _StickState();
+}
+
+class _StickState extends State<_Stick> {
+  static const _r = 56.0;
+  late final _hold = _KeyHold(widget.onKey, widget.onPress);
+  int? _pointer;
+  Offset? _origin;
+  Offset _knob = Offset.zero;
+
+  @override
+  void dispose() {
+    _hold.dispose();
+    super.dispose();
+  }
+
+  void _move(Offset local) {
+    final o = _origin!;
+    var d = local - o;
+    if (d.distance > _r) d = d / d.distance * _r;
+    const dz = _r * 0.32;
+    _hold.set({
+      if (d.dy < -dz) 1,
+      if (d.dy > dz) 2,
+      if (d.dx < -dz) 3,
+      if (d.dx > dz) 4,
+    });
+    setState(() => _knob = d);
+  }
+
+  void _end() {
+    _pointer = null;
+    _hold.set({});
+    setState(() {
+      _origin = null;
+      _knob = Offset.zero;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final size = Size(c.maxWidth, c.maxHeight);
+      final rest = Offset(size.width / 2, size.height - _r - 12);
+      final o = _origin ?? rest;
+      final active = _origin != null;
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (e) {
+          if (_pointer != null) return;
+          _pointer = e.pointer;
+          HapticFeedback.lightImpact();
+          _origin = Offset(
+            e.localPosition.dx.clamp(_r, math.max(_r, size.width - _r)),
+            e.localPosition.dy.clamp(_r, math.max(_r, size.height - _r)),
+          );
+          _move(e.localPosition);
+        },
+        onPointerMove: (e) {
+          if (e.pointer == _pointer) _move(e.localPosition);
+        },
+        onPointerUp: (e) {
+          if (e.pointer == _pointer) _end();
+        },
+        onPointerCancel: (e) {
+          if (e.pointer == _pointer) _end();
+        },
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: V.surface.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: V.border),
+          ),
+          child: Stack(
+            children: [
+              if (!active)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 16,
+                  child: Text(
+                    'Apoyá y arrastrá',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: V.dim),
+                  ),
+                ),
+              Positioned(
+                left: o.dx - _r,
+                top: o.dy - _r,
+                child: Container(
+                  width: _r * 2,
+                  height: _r * 2,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: V.surface,
+                    border: Border.all(color: active ? V.cyan : V.borderHi),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: o.dx + _knob.dx - 26,
+                top: o.dy + _knob.dy - 26,
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active ? V.cyan : V.borderHi,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Deslizar sobre la pantalla gira (Snake): un swipe = una tecla.
+class _SwipeKeys extends StatefulWidget {
+  const _SwipeKeys({
+    required this.enabled,
+    required this.onKey,
+    required this.child,
+  });
+  final bool enabled;
+  final void Function(int key) onKey;
+  final Widget child;
+
+  @override
+  State<_SwipeKeys> createState() => _SwipeKeysState();
+}
+
+class _SwipeKeysState extends State<_SwipeKeys> {
+  Offset _acc = Offset.zero;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanStart: (_) => _acc = Offset.zero,
+      onPanUpdate: (d) {
+        _acc += d.delta;
+        if (_acc.distance < 22) return;
+        final k = _acc.dx.abs() > _acc.dy.abs()
+            ? (_acc.dx > 0 ? 4 : 3)
+            : (_acc.dy > 0 ? 2 : 1);
+        HapticFeedback.selectionClick();
+        widget.onKey(k);
+        _acc = Offset.zero;
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Carril vertical para la paleta de Pong: el dedo arrastra la perilla.
+class _PaddleSlider extends StatefulWidget {
+  const _PaddleSlider({required this.onKey, required this.onPress});
+  final void Function(int) onKey, onPress;
+
+  @override
+  State<_PaddleSlider> createState() => _PaddleSliderState();
+}
+
+class _PaddleSliderState extends State<_PaddleSlider> {
+  late final _hold = _KeyHold(widget.onKey, widget.onPress);
+  int? _pointer;
+  double? _y; // posición del dedo en el carril (0..alto)
+
+  @override
+  void dispose() {
+    _hold.dispose();
+    super.dispose();
+  }
+
+  void _move(double y, double h) {
+    const knob = 32.0;
+    final cy = y.clamp(knob, h - knob);
+    final off = cy - h / 2;
+    final dz = h * 0.06;
+    _hold.set({if (off < -dz) 1, if (off > dz) 2});
+    setState(() => _y = cy);
+  }
+
+  void _end() {
+    _pointer = null;
+    _hold.set({});
+    setState(() => _y = null);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final h = c.maxHeight;
+      final active = _y != null;
+      final y = _y ?? h / 2;
+      final held = active && (y - h / 2).abs() > h * 0.06;
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (e) {
+          if (_pointer != null) return;
+          _pointer = e.pointer;
+          HapticFeedback.lightImpact();
+          _move(e.localPosition.dy, h);
+        },
+        onPointerMove: (e) {
+          if (e.pointer == _pointer) _move(e.localPosition.dy, h);
+        },
+        onPointerUp: (e) {
+          if (e.pointer == _pointer) _end();
+        },
+        onPointerCancel: (e) {
+          if (e.pointer == _pointer) _end();
+        },
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: V.surface.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: active ? V.cyan : V.border),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            alignment: Alignment.center,
+            children: [
+              Positioned(top: 14, child: _PixelArrow(_Dir.up)),
+              Positioned(bottom: 14, child: _PixelArrow(_Dir.down)),
+              Center(
+                child: Container(
+                  width: 6,
+                  height: math.max(0, h - 88),
+                  decoration: BoxDecoration(
+                    color: V.border,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 2,
+                  color: V.dim.withValues(alpha: 0.5),
+                ),
+              ),
+              Positioned(
+                top: y - 32,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    width: 120,
+                    height: 64,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: held ? V.cyan : V.borderHi,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      active ? '' : 'ARRASTRÁ',
+                      style: TextStyle(fontSize: 11, color: V.bg),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// Botón que reacciona al tocar, sin esperar a soltar.
 class _PadButton extends StatefulWidget {
   const _PadButton({
-    this.arrow,
     this.label,
     this.size,
     required this.onDown,
@@ -792,7 +1488,6 @@ class _PadButton extends StatefulWidget {
   });
 
   final bool repeat, circle, primary;
-  final _Dir? arrow;
   final String? label;
   final double? size;
   final VoidCallback onDown;
@@ -835,53 +1530,41 @@ class _PadButtonState extends State<_PadButton> {
   Widget build(BuildContext context) {
     final fg = widget.primary ? V.bg : V.text;
     final bg = widget.primary
-        ? (_down ? const Color(0xFFD5D9E4) : V.text)
+        ? (_down ? V.cyan.withValues(alpha: 0.8) : V.cyan)
         : (_down ? V.border : V.surface);
-    final border = widget.primary ? bg : (_down ? V.text : V.borderHi);
+    final border = widget.primary ? bg : (_down ? V.cyan : V.borderHi);
+    final lip = widget.primary ? V.cyan.withValues(alpha: 0.35) : V.border;
     return Listener(
       onPointerDown: (_) => _press(),
       onPointerUp: (_) => _release(),
       onPointerCancel: (_) => _release(),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 70),
+        transform: Matrix4.translationValues(0, _down ? 3 : 0, 0),
         width: widget.size,
         height: widget.size,
         alignment: Alignment.center,
+        padding: EdgeInsets.all(widget.circle ? 12 : 0),
         decoration: BoxDecoration(
           color: bg,
           shape: widget.circle ? BoxShape.circle : BoxShape.rectangle,
-          borderRadius: widget.circle ? null : BorderRadius.circular(12),
-          border: Border.all(color: border),
+          borderRadius: widget.circle ? null : BorderRadius.circular(16),
+          border: Border.all(color: border, width: _down ? 1.5 : 1),
+          boxShadow: _down
+              ? const []
+              : [BoxShadow(color: lip, offset: const Offset(0, 3))],
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
-          child: widget.arrow != null && widget.label != null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _PixelArrow(widget.arrow!),
-                    const SizedBox(height: 8),
-                    Text(
-                      widget.label!,
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1,
-                      ),
-                    ),
-                  ],
-                )
-              : widget.arrow != null
-              ? _PixelArrow(widget.arrow!)
-              : Text(
-                  widget.label!,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: widget.size == null ? 14 : 26,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: widget.size == null ? 1 : 0,
-                  ),
-                ),
+          child: Text(
+            widget.label!,
+            style: TextStyle(
+              color: fg,
+              fontSize: widget.size == null ? 14 : 26,
+              fontWeight: FontWeight.w700,
+              letterSpacing: widget.size == null ? 1 : 0,
+            ),
+          ),
         ),
       ),
     );
@@ -966,9 +1649,9 @@ class _JumpPadState extends State<_JumpPad> {
     child: SizedBox.expand(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: _down ? V.border : V.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _down ? V.text : V.borderHi),
+          color: _down ? V.cyan.withValues(alpha: 0.18) : V.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: _down ? V.cyan : V.borderHi),
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -984,10 +1667,7 @@ class _JumpPadState extends State<_JumpPad> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(
-                widget.hint,
-                style: const TextStyle(fontSize: 12, color: V.muted),
-              ),
+              Text(widget.hint, style: TextStyle(fontSize: 12, color: V.muted)),
             ],
           ),
         ),
@@ -1188,6 +1868,25 @@ void _paintDoom(Canvas canvas, Size size, double t) {
     'd': const Color(0xFF2A1810),
     'e': V.heart,
     'o': V.text,
+  });
+}
+
+void _paintTama(Canvas canvas, Size size, double t) {
+  final g = _Grid(24, 16);
+  g.fill(0, 13, 24, 3, 'g');
+  final bob = t < 0.5 ? 0 : 1;
+  g.fill(9, 3 + bob, 6, 3, 'b'); // cabeza
+  g.fill(10, 2 + bob, 4, 1, 'h'); // halo
+  g.fill(8, 6 + bob, 8, 5, 'b'); // cuerpo
+  g.fill(5, 7 + bob, 3, 2, 'b'); // alas
+  g.fill(16, 7 + bob, 3, 2, 'b');
+  g.plot(10, 4 + bob, 'o');
+  g.plot(13, 4 + bob, 'o');
+  _pixels(canvas, size, g.rows, {
+    'g': const Color(0xFF2A6A3C),
+    'b': const Color(0xFFD98A2B),
+    'h': V.text,
+    'o': const Color(0xFF1A120C),
   });
 }
 

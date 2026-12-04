@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:pixelbelt/ui/adaptive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixelbelt/screens/edit_tab.dart';
 import 'package:pixelbelt/theme.dart';
@@ -13,9 +14,9 @@ void main() {
 
     Uint8List? sent;
     await tester.pumpWidget(
-      MaterialApp(
-        theme: pixelTheme(),
-        home: Scaffold(
+      AdaptiveApp(
+        mode: AppMode.dark,
+        home: AScaffold(
           body: EditTab(
             canSend: true,
             onSend: (data, progress) async {
@@ -30,7 +31,7 @@ void main() {
 
     expect(find.text('Vacío'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Texto'));
+    await tester.tap(find.widgetWithText(AButton, 'Texto'));
     await tester.pump();
 
     expect(find.text('Capa'), findsOneWidget);
@@ -56,18 +57,18 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
-      MaterialApp(
-        theme: pixelTheme(),
-        home: Scaffold(
+      AdaptiveApp(
+        mode: AppMode.dark,
+        home: AScaffold(
           resizeToAvoidBottomInset: false,
           body: EditTab(onSend: _noop, canSend: true),
         ),
       ),
     );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Texto'));
+    await tester.tap(find.widgetWithText(AButton, 'Texto'));
     await tester.pump();
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.byType(ATextField));
     await tester.pump();
 
     expect(tester.testTextInput.isVisible, isTrue);
@@ -77,7 +78,7 @@ void main() {
 
     expect(tester.testTextInput.isVisible, isTrue);
     expect(tester.getSize(find.byType(AspectRatio)).width, greaterThan(300));
-    expect(tester.getSize(find.byType(TextField)).height, greaterThan(40));
+    expect(tester.getSize(find.byType(ATextField)).height, greaterThan(40));
     expect(tester.takeException(), isNull);
   });
 }

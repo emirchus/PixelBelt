@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import 'text_frame.dart' show frameW, frameH;
 
@@ -21,8 +21,8 @@ int c565(Color c) {
 /// Colores y opciones del reproductor.
 class PlayerStyle {
   const PlayerStyle({
-    this.bg = Colors.black,
-    this.title = Colors.white,
+    this.bg = const Color(0xFF000000),
+    this.title = const Color(0xFFFFFFFF),
     this.artist = const Color(0xFFA1A1A1),
     this.bars = accent,
     this.showArt = true,
@@ -67,8 +67,8 @@ class PlayerStyle {
   };
 
   static PlayerStyle fromJson(Map<String, dynamic> j) => PlayerStyle(
-    bg: Color(j['bg'] as int? ?? Colors.black.toARGB32()),
-    title: Color(j['title'] as int? ?? Colors.white.toARGB32()),
+    bg: Color(j['bg'] as int? ?? Color(0xFF000000).toARGB32()),
+    title: Color(j['title'] as int? ?? Color(0xFFFFFFFF).toARGB32()),
     artist: Color(j['artist'] as int? ?? 0xFFA1A1A1),
     bars: Color(j['bars'] as int? ?? accent.toARGB32()),
     showArt: j['showArt'] as bool? ?? true,

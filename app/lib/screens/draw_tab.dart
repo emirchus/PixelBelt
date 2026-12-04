@@ -1,12 +1,15 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 import '../widgets/color_picker.dart';
 import 'image_tab.dart' show Seg;
+
+const _black = Color(0xFF000000);
 
 // El lienzo vive en coordenadas del display (320x170).
 const _w = 320.0, _h = 170.0;
@@ -30,10 +33,7 @@ class _Stroke {
 }
 
 void _paintStrokes(Canvas canvas, List<_Stroke> strokes) {
-  canvas.drawRect(
-    const Rect.fromLTWH(0, 0, _w, _h),
-    Paint()..color = Colors.black,
-  );
+  canvas.drawRect(const Rect.fromLTWH(0, 0, _w, _h), Paint()..color = _black);
   for (final s in strokes) {
     final paint = Paint()
       ..color = s.color
@@ -99,7 +99,7 @@ class _DrawTabState extends State<DrawTab> {
   // Modo en vivo: cada trazo se pinta en la hebilla mientras dibujás.
   bool _live = false;
   final _pending = <Offset>[];
-  Color _pendingColor = Colors.black;
+  Color _pendingColor = _black;
   double _pendingWidth = 1;
   DateTime _lastFlush = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -152,10 +152,8 @@ class _DrawTabState extends State<DrawTab> {
       Offset(p.dx * _w / size.width, p.dy * _h / size.height);
 
   void _down(PointerDownEvent e, Size size) {
-    final s = _Stroke(
-      _eraser ? Colors.black : _color,
-      _eraser ? _width * 2 : _width,
-    )..points.add(_toCanvas(e.localPosition, size));
+    final s = _Stroke(_eraser ? _black : _color, _eraser ? _width * 2 : _width)
+      ..points.add(_toCanvas(e.localPosition, size));
     setState(() {
       _strokes.add(s);
       _drawing = true;
@@ -226,190 +224,146 @@ class _DrawTabState extends State<DrawTab> {
       if (ok) _live = false;
     });
     if (!ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No se pudo enviar')));
+      showToast(context, 'No se pudo enviar');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final sending = _progress != null;
-    return Column(
+    return SplitTab(
+      physics: _drawing ? const NeverScrollableScrollPhysics() : null,
+      top: 12,
+      gap: 20,
+      preview: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: card(hi: true),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: AspectRatio(
+            aspectRatio: _w / _h,
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final size = Size(c.maxWidth, c.maxHeight);
+                return Listener(
+                  onPointerDown: (e) => _down(e, size),
+                  onPointerMove: (e) => _move(e, size),
+                  onPointerUp: (_) => _up(),
+                  onPointerCancel: (_) => _up(),
+                  child: CustomPaint(
+                    size: size,
+                    painter: _Painter(_strokes, _rev),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: AButton(
+          onPressed: widget.canSend && !sending ? _send : null,
+          child: Text(
+            !widget.canSend
+                ? 'Conectá la hebilla'
+                : (sending ? 'Enviando…' : 'Enviar al display'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ),
       children: [
-        Expanded(
-          child: SingleChildScrollView(
-            // Mientras dibujás, el scroll no debe robarse el gesto.
-            physics: _drawing ? const NeverScrollableScrollPhysics() : null,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: card(hi: true),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: AspectRatio(
-                      aspectRatio: _w / _h,
-                      child: LayoutBuilder(
-                        builder: (context, c) {
-                          final size = Size(c.maxWidth, c.maxHeight);
-                          return Listener(
-                            onPointerDown: (e) => _down(e, size),
-                            onPointerMove: (e) => _move(e, size),
-                            onPointerUp: (_) => _up(),
-                            onPointerCancel: (_) => _up(),
-                            child: CustomPaint(
-                              size: size,
-                              painter: _Painter(_strokes, _rev),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    const Text('En vivo', style: label),
-                    const SizedBox(width: 8),
-                    Text(
-                      _live ? 'se dibuja en la hebilla' : 'solo en la app',
-                      style: const TextStyle(color: V.dim, fontSize: 12),
-                    ),
-                    const Spacer(),
-                    Switch(
-                      value: _live,
-                      onChanged: widget.canSend ? _setLive : null,
-                      activeThumbColor: V.bg,
-                      activeTrackColor: V.text,
-                      inactiveThumbColor: V.muted,
-                      inactiveTrackColor: V.bg,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Color', style: label),
-                const SizedBox(height: 8),
-                ColorPickerField(
-                  value: _eraser ? null : _color,
-                  presets: widePalette.where((c) => c != Colors.black).toList(),
-                  onChanged: (c) => setState(() {
-                    _color = c;
-                    _eraser = false;
-                  }),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    const Text('Pincel', style: label),
-                    const Spacer(),
-                    Text(
-                      '${_width.round()} px',
-                      style: const TextStyle(color: V.muted, fontSize: 12),
-                    ),
-                  ],
-                ),
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2,
-                    activeTrackColor: V.text,
-                    inactiveTrackColor: V.border,
-                    thumbColor: V.text,
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: Slider(
-                    min: 2,
-                    max: 24,
-                    value: _width,
-                    onChanged: (v) => setState(() => _width = v),
-                  ),
-                ),
-                Row(
-                  children: [
-                    Seg(
-                      'Pincel',
-                      !_eraser,
-                      () => setState(() => _eraser = false),
-                    ),
-                    const SizedBox(width: 8),
-                    Seg('Goma', _eraser, () => setState(() => _eraser = true)),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlineSmall(
-                        label: 'Deshacer',
-                        onTap: _strokes.isEmpty
-                            ? null
-                            : () {
-                                setState(() {
-                                  _strokes.removeLast();
-                                  _rev++;
-                                });
-                                if (_live) _replay();
-                              },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlineSmall(
-                        label: 'Borrar',
-                        onTap: _strokes.isEmpty
-                            ? null
-                            : () {
-                                setState(() {
-                                  _strokes.clear();
-                                  _rev++;
-                                });
-                                if (_live) _replay();
-                              },
-                      ),
-                    ),
-                  ],
-                ),
-                if (sending) ...[
-                  const SizedBox(height: 20),
-                  LinearProgressIndicator(
-                    value: _progress,
-                    minHeight: 2,
-                    color: V.text,
-                    backgroundColor: V.border,
-                  ),
-                ],
-              ],
+        Row(
+          children: [
+            Text('En vivo', style: label),
+            const SizedBox(width: 8),
+            Text(
+              _live ? 'se dibuja en la hebilla' : 'solo en la app',
+              style: TextStyle(color: V.dim, fontSize: 12),
             ),
-          ),
+            const Spacer(),
+            ASwitch(value: _live, onChanged: widget.canSend ? _setLive : null),
+          ],
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              onPressed: widget.canSend && !sending ? _send : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: V.text,
-                foregroundColor: V.bg,
-                disabledBackgroundColor: V.border,
-                disabledForegroundColor: V.dim,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              child: Text(
-                !widget.canSend
-                    ? 'Conectá la hebilla'
-                    : (sending ? 'Enviando…' : 'Enviar al display'),
-                style: const TextStyle(fontWeight: FontWeight.w600),
+        const SizedBox(height: 12),
+        Text('Color', style: label),
+        const SizedBox(height: 8),
+        ColorPickerField(
+          value: _eraser ? null : _color,
+          presets: widePalette.where((c) => c != _black).toList(),
+          onChanged: (c) => setState(() {
+            _color = c;
+            _eraser = false;
+          }),
+        ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Text('Pincel', style: label),
+            const Spacer(),
+            Text(
+              '${_width.round()} px',
+              style: TextStyle(color: V.muted, fontSize: 12),
+            ),
+          ],
+        ),
+        ASlider(
+          min: 2,
+          max: 24,
+          value: _width,
+          onChanged: (v) => setState(() => _width = v),
+        ),
+        Row(
+          children: [
+            Seg('Pincel', !_eraser, () => setState(() => _eraser = false)),
+            const SizedBox(width: 8),
+            Seg('Goma', _eraser, () => setState(() => _eraser = true)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlineSmall(
+                label: 'Deshacer',
+                onTap: _strokes.isEmpty
+                    ? null
+                    : () {
+                        setState(() {
+                          _strokes.removeLast();
+                          _rev++;
+                        });
+                        if (_live) _replay();
+                      },
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlineSmall(
+                label: 'Borrar',
+                onTap: _strokes.isEmpty
+                    ? null
+                    : () {
+                        setState(() {
+                          _strokes.clear();
+                          _rev++;
+                        });
+                        if (_live) _replay();
+                      },
+              ),
+            ),
+          ],
         ),
+        if (sending) ...[
+          const SizedBox(height: 20),
+          AProgressBar(
+            value: _progress,
+            height: 2,
+            color: V.text,
+            trackColor: V.border,
+          ),
+        ],
       ],
     );
   }
@@ -424,14 +378,9 @@ class OutlineSmall extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     height: 34,
     width: double.infinity,
-    child: OutlinedButton(
+    child: AButton.outline(
       onPressed: onTap,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: V.text,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        side: const BorderSide(color: V.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-      ),
+      small: true,
       child: Text(label, style: const TextStyle(fontSize: 13)),
     ),
   );

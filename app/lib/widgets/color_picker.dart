@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme.dart';
+import '../ui/adaptive.dart';
 
 /// Paleta amplia de acceso rápido (incluye grises y tonos de todo el espectro).
 const widePalette = <Color>[
@@ -67,16 +68,13 @@ class ColorPickerField extends StatelessWidget {
   }
 
   void _openSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: V.bg,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-        side: BorderSide(color: V.border),
-      ),
-      builder: (_) =>
-          _PickerSheet(initial: value ?? presets.first, onChanged: onChanged),
+    showASheet<void>(
+      context,
+      unaBackground: V.bg,
+      builder: (_) => _PickerSheet(
+          initial: value ?? presets.first,
+          onChanged: onChanged,
+        ),
     );
   }
 }
@@ -162,9 +160,9 @@ class _PickerSheetState extends State<_PickerSheet> {
                   ),
                 ),
                 const Spacer(),
-                TextButton(
+                AButton.ghost(
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('Listo', style: TextStyle(color: V.text)),
+                  child: const Text('Listo'),
                 ),
               ],
             ),
@@ -190,7 +188,7 @@ class _PickerSheetState extends State<_PickerSheet> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(8),
                               gradient: LinearGradient(
-                                colors: [Colors.white, hueColor],
+                                colors: [const Color(0xFFFFFFFF), hueColor],
                               ),
                             ),
                             child: DecoratedBox(
@@ -199,7 +197,10 @@ class _PickerSheetState extends State<_PickerSheet> {
                                 gradient: const LinearGradient(
                                   begin: Alignment.topCenter,
                                   end: Alignment.bottomCenter,
-                                  colors: [Colors.transparent, Colors.black],
+                                  colors: [
+                                    Color(0x00000000),
+                                    Color(0xFF000000),
+                                  ],
                                 ),
                               ),
                             ),
@@ -215,12 +216,12 @@ class _PickerSheetState extends State<_PickerSheet> {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: Colors.white,
+                                  color: const Color(0xFFFFFFFF),
                                   width: 2,
                                 ),
                                 boxShadow: const [
                                   BoxShadow(
-                                    color: Colors.black54,
+                                    color: Color(0x8A000000),
                                     blurRadius: 3,
                                   ),
                                 ],
@@ -278,7 +279,7 @@ class _PickerSheetState extends State<_PickerSheet> {
                                 color: hueColor,
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: Colors.white,
+                                  color: const Color(0xFFFFFFFF),
                                   width: 2,
                                 ),
                               ),

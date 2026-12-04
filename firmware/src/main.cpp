@@ -9,6 +9,7 @@
 #include <LittleFS.h>
 #include <TFT_eSPI.h>
 #include "doom_belt.h"
+#include "shedinja.h"
 
 #ifdef HEBILLA_DEBUG
 #define DBG(...) Serial.printf(__VA_ARGS__)
@@ -548,7 +549,7 @@ int popKey() {
 }
 
 volatile bool imgBlit = false;  // dibuja imgBuf sin cambiar de modo
-volatile int gameReq = 0;  // 1 snake, 2 pong, 3 dino, 4 flappy, 5 dibujo, 6 emparejar, 7 reproductor, 8 efectos, 9 doom, -1 salir
+volatile int gameReq = 0;  // 1 snake, 2 pong, 3 dino, 4 flappy, 5 dibujo, 6 emparejar, 7 reproductor, 8 efectos, 9 doom, 10 tamagotchi, -1 salir
 int gameId = 0;
 State prevSt;              // lo que se mostraba antes de jugar
 
@@ -1793,6 +1794,302 @@ void loadFx() {  // autoarranque del efecto
   if (on) gameReq = 8;
 }
 
+// ---------- Tamagotchi (Shedinja, #292) ----------
+// Lógica adaptada de TamaPoke: 1 tick = 1 minuto, nivel = 1 + horas de vida. Solo avanza mientras el juego está abierto.
+// Los cuidados los manda la app por INPUT: 9 comer, 10 jugar, 11 luz, 12 bañar, 13 mimar. La placa informa los stats por STATE: {"t":[comida,ánimo,energía,limpieza,popós,nivel,dormido]}.
+#define TM_W 320
+#define TM_H 170
+#define TM_SC 3
+#define TM_GROUND 148
+TFT_eSprite tmSpr(&tft);
+uint8_t tmFull, tmJoy, tmEne, tmHyg, tmPoops;
+uint32_t tmAge;
+bool tmSleep = false, tmOk = false, tmSync = true;
+uint32_t tmTickAt, tmFrameAt, tmActUntil, tmMsgUntil, tmLastMs, tmDrawAt, tmBehUntil, tmZAt;
+uint8_t tmAnim, tmFrame, tmSaveCnt;
+float tmX = 160, tmTarget = 160;
+int8_t tmDir = 1;
+enum { TB_IDLE, TB_WALK, TB_FLAIR };
+uint8_t tmBeh = TB_IDLE;
+const char* tmMsg = "";
+
+struct TmP { float x, y, vx, vy; uint8_t type; int16_t life; };  // 0 corazón 1 baya 2 burbuja 3 chispa 4 zzz
+TmP tmP[12];
+
+void tmSpawn(uint8_t type, float x, float y, float vx, float vy, int16_t life) {
+  for (auto& p : tmP)
+    if (p.life <= 0) { p = {x, y, vx, vy, type, life}; return; }
+}
+
+uint8_t tmAdd(int v, int d) { return (uint8_t)constrain(v + d, 0, 100); }
+uint8_t tmDrop(uint8_t v, uint8_t d, uint8_t fl) { return v > fl ? (uint8_t)max<int>(fl, v - d) : v; }
+uint8_t tmLowest() { return min(min(tmFull, tmJoy), min(tmEne, tmHyg)); }
+uint32_t tmLevel() { return min<uint32_t>(999, 1 + tmAge / 60); }
+
+void tmLoad() {
+  Preferences p;
+  p.begin("tama", true);
+  tmFull = p.getUChar("f", 80); tmJoy = p.getUChar("j", 80); tmEne = p.getUChar("e", 80);
+  tmHyg = p.getUChar("h", 100); tmPoops = p.getUChar("p", 0); tmAge = p.getUInt("a", 0);
+  tmSleep = p.getBool("s", false);
+  p.end();
+}
+
+void tmSave() {
+  Preferences p;
+  p.begin("tama", false);
+  p.putUChar("f", tmFull); p.putUChar("j", tmJoy); p.putUChar("e", tmEne);
+  p.putUChar("h", tmHyg); p.putUChar("p", tmPoops); p.putUInt("a", tmAge);
+  p.putBool("s", tmSleep);
+  p.end();
+}
+
+void tmReport() {
+  ack("{\"t\":[" + String(tmFull) + "," + String(tmJoy) + "," + String(tmEne) + "," + String(tmHyg) + "," +
+      String(tmPoops) + "," + String(tmLevel()) + "," + String(tmSleep ? 1 : 0) + "]}");
+}
+
+void tmSay(const char* m) { tmMsg = m; tmMsgUntil = millis() + 1500; }
+void tmAct(uint32_t ms) { tmActUntil = millis() + ms; tmBeh = TB_IDLE; tmBehUntil = millis() + ms + 800; }
+
+void tmStep() {  // un minuto de juego
+  if (tmSleep) {
+    tmEne = tmAdd(tmEne, 6);
+    if (tmAge % 2 == 0) { tmFull = tmDrop(tmFull, 1, 30); tmJoy = tmDrop(tmJoy, 1, 35); }
+    if (tmAge % 3 == 0) tmHyg = tmDrop(tmHyg, 1, 45);
+  } else {
+    tmFull = tmAdd(tmFull, -2);
+    tmEne = tmAdd(tmEne, -1);
+    if (tmFull > 40 && tmPoops < 3 && random(100) < 15) tmPoops++;
+    tmHyg = tmAdd(tmHyg, -(1 + 4 * tmPoops));
+    int j = -1;
+    if (tmFull < 30) j -= 2;
+    if (tmHyg < 30) j -= 2;
+    tmJoy = tmAdd(tmJoy, j);
+  }
+  tmAge++;
+  tmSync = true;
+  if (++tmSaveCnt >= 5) { tmSaveCnt = 0; tmSave(); }
+}
+
+void tmBar(int x, const char* label, uint8_t v) {
+  tmSpr.setTextDatum(TL_DATUM);
+  tmSpr.setTextSize(1);
+  tmSpr.setTextColor(TFT_WHITE);
+  tmSpr.drawString(label, x, 3);
+  uint16_t c = v > 50 ? tft.color565(60, 220, 110) : v > 25 ? tft.color565(250, 200, 50) : tft.color565(240, 70, 70);
+  tmSpr.drawRect(x, 13, 72, 10, tft.color565(110, 110, 130));
+  tmSpr.fillRect(x + 1, 14, v * 70 / 100, 8, c);
+}
+
+void tmDrawAnim(uint8_t ai, uint8_t fr, int ax, int ay) {
+  const SprAnim& a = SPR[ai];
+  const uint16_t* px = a.px + (uint32_t)fr * a.w * a.h;
+  int x0 = ax + a.ox * TM_SC, y0 = ay + a.oy * TM_SC;
+  for (int y = 0; y < a.h; y++) {
+    for (int x = 0; x < a.w;) {
+      uint16_t c = px[y * a.w + x];
+      int x2 = x + 1;
+      while (x2 < a.w && px[y * a.w + x2] == c) x2++;
+      if (c != SPR_KEY) tmSpr.fillRect(x0 + x * TM_SC, y0 + y * TM_SC, (x2 - x) * TM_SC, TM_SC, c);
+      x = x2;
+    }
+  }
+}
+
+void tmHeart(int x, int y, uint16_t c) {
+  static const uint8_t h[6] = {0x36, 0x7F, 0x7F, 0x3E, 0x1C, 0x08};
+  for (int r = 0; r < 6; r++)
+    for (int b = 0; b < 7; b++)
+      if (h[r] & (0x40 >> b)) tmSpr.fillRect(x + b * 2, y + r * 2, 2, 2, c);
+}
+
+void tmDrawScene() {
+  uint32_t now = millis();
+  // cielo en 6 franjas + ground
+  static const uint8_t day[6][3] = {{60, 120, 215}, {80, 140, 225}, {105, 160, 235}, {130, 180, 240}, {155, 200, 245}, {175, 215, 248}};
+  static const uint8_t ngt[6][3] = {{6, 8, 24}, {10, 12, 34}, {14, 16, 44}, {18, 20, 54}, {22, 24, 62}, {26, 28, 70}};
+  int bh = TM_GROUND / 6 + 1;
+  for (int i = 0; i < 6; i++) {
+    const uint8_t* c = tmSleep ? ngt[i] : day[i];
+    tmSpr.fillRect(0, i * bh, TM_W, bh, tft.color565(c[0], c[1], c[2]));
+  }
+  if (tmSleep) {
+    tmSpr.fillCircle(272, 52, 14, tft.color565(240, 240, 200));
+    tmSpr.fillCircle(279, 48, 12, tft.color565(10, 12, 34));
+    for (int i = 0; i < 16; i++) {
+      int sx = (i * 73 + 20) % 300 + 8, sy = 30 + (i * 41) % 90;
+      if (((now / 450) + i) % 4) tmSpr.fillRect(sx, sy, 2, 2, TFT_WHITE);
+    }
+  } else {
+    uint16_t cl = tft.color565(245, 248, 255);
+    for (int i = 0; i < 3; i++) {
+      int cx = (int)((now / 120 + i * 130) % 420) - 60, cy = 40 + i * 22;
+      tmSpr.fillRoundRect(cx, cy, 46, 11, 5, cl);
+      tmSpr.fillRoundRect(cx + 10, cy - 6, 22, 10, 5, cl);
+    }
+  }
+  tmSpr.fillRect(0, TM_GROUND, TM_W, TM_H - TM_GROUND, tft.color565(46, 120, 66));
+  tmSpr.fillRect(0, TM_GROUND, TM_W, 3, tft.color565(90, 175, 100));
+  // popó
+  uint16_t brown = tft.color565(120, 80, 40);
+  for (int i = 0; i < tmPoops; i++) {
+    int x = 40 + i * 110 + (i * 37) % 30;
+    tmSpr.fillRect(x, TM_GROUND + 10, 14, 6, brown);
+    tmSpr.fillRect(x + 3, TM_GROUND + 5, 8, 6, brown);
+    tmSpr.fillRect(x + 5, TM_GROUND + 1, 4, 5, brown);
+  }
+  // sombra + mascota
+  tmSpr.fillEllipse((int)tmX, TM_GROUND + 4, 24, 5, tft.color565(30, 90, 50));
+  tmDrawAnim(tmAnim, tmFrame, (int)tmX, TM_GROUND);
+  // partículas
+  for (auto& p : tmP) {
+    if (p.life <= 0) continue;
+    int x = (int)p.x, y = (int)p.y;
+    switch (p.type) {
+      case 0: tmHeart(x - 7, y - 6, tft.color565(255, 90, 130)); break;
+      case 1:
+        tmSpr.fillCircle(x, y, 6, tft.color565(235, 50, 80));
+        tmSpr.fillRect(x - 1, y - 9, 3, 4, tft.color565(70, 190, 80));
+        break;
+      case 2: tmSpr.drawCircle(x, y, 3 + (p.life / 120) % 4, tft.color565(220, 245, 255)); break;
+      case 3:
+        tmSpr.fillRect(x - 1, y - 4, 3, 9, tft.color565(255, 230, 90));
+        tmSpr.fillRect(x - 4, y - 1, 9, 3, tft.color565(255, 230, 90));
+        break;
+      default:
+        tmSpr.setTextDatum(MC_DATUM); tmSpr.setTextSize(2); tmSpr.setTextColor(TFT_WHITE);
+        tmSpr.drawString("z", x, y);
+    }
+  }
+  // HUD
+  tmSpr.fillRect(0, 0, TM_W, 27, tft.color565(10, 14, 30));
+  tmBar(4, "COMIDA", tmFull);
+  tmBar(84, "ANIMO", tmJoy);
+  tmBar(164, "ENERGIA", tmEne);
+  tmBar(244, "LIMPIEZA", tmHyg);
+  tmSpr.setTextDatum(TL_DATUM);
+  tmSpr.setTextSize(1);
+  tmSpr.setTextColor(TFT_WHITE);
+  tmSpr.drawString("Nv " + String(tmLevel()), 4, TM_GROUND + 14);
+  if (now < tmMsgUntil) {
+    tmSpr.setTextDatum(TC_DATUM);
+    tmSpr.setTextSize(2);
+    tmSpr.setTextColor(TFT_BLACK);
+    tmSpr.drawString(tmMsg, TM_W / 2 + 1, 36);
+    tmSpr.setTextColor(TFT_WHITE);
+    tmSpr.drawString(tmMsg, TM_W / 2, 35);
+  }
+  tmSpr.pushSprite(0, 0);
+}
+
+void tmReset() {
+  tmLoad();
+  tmSpr.setAttribute(PSRAM_ENABLE, 1);
+  tmOk = tmSpr.createSprite(TM_W, TM_H) != nullptr;
+  memset(tmP, 0, sizeof(tmP));
+  tmTickAt = millis() + 60000;
+  tmFrameAt = 0; tmActUntil = 0; tmMsgUntil = 0; tmFrame = 0; tmAnim = SPR_IDLE_I; tmSaveCnt = 0;
+  tmX = tmTarget = 160; tmBeh = TB_IDLE; tmBehUntil = millis() + 2000; tmLastMs = millis(); tmDrawAt = 0; tmZAt = 0;
+  tmSync = true;
+}
+
+void tmEnd() {
+  tmSave();
+  if (tmOk) tmSpr.deleteSprite();
+  tmOk = false;
+}
+
+void tmDo(int k) {
+  if (k < 9 || k > 13) return;
+  float cx = tmX, top = TM_GROUND - 28 * TM_SC;
+  if (k == 11) {
+    tmSleep = !tmSleep;
+    tmSay(tmSleep ? "Buenas noches" : "Buen dia");
+  } else if (tmSleep) {
+    tmSay("Zzz...");
+    return;
+  } else if (k == 9) {
+    if (tmFull >= 100) { tmSay("Lleno"); return; }
+    tmFull = tmAdd(tmFull, 25); tmAct(1600); tmSay("Nyam!");
+    tmSpawn(1, cx, 30, 0, 110, 800);
+    tmSpawn(0, cx, top, 0, -30, 1000);
+  } else if (k == 10) {
+    if (tmEne < 15) { tmSay("Cansado"); return; }
+    tmJoy = tmAdd(tmJoy, 25); tmEne = tmAdd(tmEne, -10); tmFull = tmAdd(tmFull, -5); tmAct(2200); tmSay("Yupi!");
+    for (int i = 0; i < 6; i++) tmSpawn(3, cx + random(-40, 40), top + random(0, 40), random(-30, 30), -random(40, 90), 900);
+  } else if (k == 12) {
+    tmPoops = 0; tmHyg = 100; tmAct(1600); tmSay("Limpio");
+    for (int i = 0; i < 10; i++) tmSpawn(2, cx + random(-35, 35), TM_GROUND - random(0, 60), random(-10, 10), -random(25, 55), 1000);
+  } else {
+    tmJoy = tmAdd(tmJoy, 5); tmAct(1200); tmSay("<3");
+    for (int i = 0; i < 3; i++) tmSpawn(0, cx + random(-30, 30), top + 20, random(-15, 15), -random(35, 60), 1100);
+  }
+  tmSync = true;
+  tmSave();
+}
+
+void tmTick() {
+  int k;
+  while ((k = popKey())) tmDo(k);
+  uint32_t now = millis();
+  uint32_t dt = min<uint32_t>(100, now - tmLastMs);
+  tmLastMs = now;
+  if (now >= tmTickAt) { tmTickAt += 60000; tmStep(); }
+  if (tmSync) { tmSync = false; tmReport(); }
+  if (!tmOk) return;
+
+  bool act = now < tmActUntil;
+  bool sad = tmLowest() < 25;
+  // comportamiento: caminar, girar o quedarse quieto
+  if (tmSleep || act || sad) {
+    if (tmBeh != TB_IDLE) tmBeh = TB_IDLE;
+  } else if (tmBeh == TB_WALK) {
+    float step = 38.0f * dt / 1000.0f;
+    if (fabsf(tmTarget - tmX) <= step) { tmX = tmTarget; tmBeh = TB_IDLE; tmBehUntil = now + random(2000, 5000); }
+    else tmX += tmDir * step;
+  } else if (now >= tmBehUntil) {
+    int r = random(100);
+    if (r < 45) {
+      tmTarget = random(50, 270);
+      if (fabsf(tmTarget - tmX) < 25) tmTarget = tmX < 160 ? tmX + 60 : tmX - 60;
+      tmDir = tmTarget > tmX ? 1 : -1;
+      tmBeh = TB_WALK;
+    } else if (r < 65) {
+      tmBeh = TB_FLAIR; tmBehUntil = now + 1300;
+    } else {
+      tmBehUntil = now + random(2000, 5000);
+    }
+  } else if (tmBeh == TB_FLAIR && now >= tmBehUntil) {
+    tmBeh = TB_IDLE; tmBehUntil = now + random(2000, 5000);
+  }
+
+  uint8_t want = act || tmBeh == TB_FLAIR ? SPR_TWIRL_I
+               : tmSleep ? SPR_SLEEP_I
+               : sad ? SPR_HURT_I
+               : tmBeh == TB_WALK ? (tmDir > 0 ? SPR_WALKR_I : SPR_WALKL_I)
+               : SPR_IDLE_I;
+  if (want != tmAnim) { tmAnim = want; tmFrame = 0; tmFrameAt = 0; }
+  if (now >= tmFrameAt) {
+    const SprAnim& a = SPR[tmAnim];
+    tmFrame = (tmFrame + 1) % a.n;
+    tmFrameAt = now + max<uint32_t>(70, a.dur[tmFrame] * 23);
+  }
+  // zzz al dormir
+  if (tmSleep && now >= tmZAt) { tmZAt = now + 1400; tmSpawn(4, tmX + 20, TM_GROUND - 55, 14, -22, 1800); }
+  // partículas
+  for (auto& p : tmP) {
+    if (p.life <= 0) continue;
+    p.x += p.vx * dt / 1000.0f;
+    p.y += p.vy * dt / 1000.0f;
+    p.life -= dt;
+    if (p.type == 1 && p.y > TM_GROUND - 70) p.life = 0;  // la baya llega a la boca
+  }
+  if (now < tmDrawAt) return;
+  tmDrawAt = now + (tmSleep ? 60 : 40);
+  tmDrawScene();
+}
+
 void gameProcess() {
   if (imgBlit) {
     imgBlit = false;
@@ -1801,8 +2098,9 @@ void gameProcess() {
   if (gameReq) {
     int r = gameReq;
     gameReq = 0;
-    if (r >= 1 && r <= 9) {
+    if (r >= 1 && r <= 10) {
       if (gameId == 9 && r != 9) doomEnd();
+      if (gameId == 10 && r != 10) tmEnd();
       gameId = r;
       bool sameFx = (r == 8 && st.mode == MODE_GAME && fxStarted == fxId);
       if (st.mode != MODE_GAME) prevSt = st;
@@ -1811,11 +2109,12 @@ void gameProcess() {
       st.mode = MODE_GAME;
       portEXIT_CRITICAL(&mux);
       while (popKey()) {}
-      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) drawReset(); else if (r == 9) doomBegin(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
+      if (r == 1) snReset(); else if (r == 2) pgReset(); else if (r == 3) dnReset(); else if (r == 4) fbReset(); else if (r == 5) drawReset(); else if (r == 6) pairDraw(true); else if (r == 7) drawReset(); else if (r == 9) doomBegin(); else if (r == 10) tmReset(); else if (!sameFx) { fxStart(); fxStarted = fxId; }
       if (r == 8 && !fxNoSave) saveFx(true);
       if (r != 8) fxStarted = -1;
     } else if (r == -1 && st.mode == MODE_GAME) {
       if (gameId == 9) doomEnd();
+      if (gameId == 10) tmEnd();
       if (gameId == 8) { saveFx(false); fxStarted = -1; }
       portENTER_CRITICAL(&mux);
       st = prevSt;
@@ -1825,7 +2124,7 @@ void gameProcess() {
     }
   }
   if (st.mode == MODE_GAME) {
-    if (gameId == 1) snTick(); else if (gameId == 2) pgTick(); else if (gameId == 3) dnTick(); else if (gameId == 4) fbTick(); else if (gameId == 5 || gameId == 7) drawTick(); else if (gameId == 8) fxTick(); else if (gameId == 9) doomTick(); else pairTick();
+    if (gameId == 1) snTick(); else if (gameId == 2) pgTick(); else if (gameId == 3) dnTick(); else if (gameId == 4) fbTick(); else if (gameId == 5 || gameId == 7) drawTick(); else if (gameId == 8) fxTick(); else if (gameId == 9) doomTick(); else if (gameId == 10) tmTick(); else pairTick();
   }
 }
 
@@ -1892,7 +2191,7 @@ void applyCommand(const char* json) {
     forgetReq = true;
   } else if (!strcmp(c, "game")) {
     const char* n = doc["n"] | "";
-    gameReq = !strcmp(n, "snake") ? 1 : !strcmp(n, "pong") ? 2 : !strcmp(n, "dino") ? 3 : !strcmp(n, "flappy") ? 4 : !strcmp(n, "draw") ? 5 : !strcmp(n, "player") ? 7 : !strcmp(n, "doom") ? 9 : (!strcmp(n, "off") ? -1 : 0);
+    gameReq = !strcmp(n, "snake") ? 1 : !strcmp(n, "pong") ? 2 : !strcmp(n, "dino") ? 3 : !strcmp(n, "flappy") ? 4 : !strcmp(n, "draw") ? 5 : !strcmp(n, "player") ? 7 : !strcmp(n, "doom") ? 9 : !strcmp(n, "tama") ? 10 : (!strcmp(n, "off") ? -1 : 0);
   } else if (!strcmp(c, "img_show")) {
     st.mode = MODE_IMAGE;
     saveImgFlag = true;

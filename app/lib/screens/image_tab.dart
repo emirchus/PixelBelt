@@ -1,11 +1,13 @@
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
+import 'package:una/una.dart';
 
 import '../theme.dart';
+import '../ui/adaptive.dart';
 
 const _w = 320, _h = 170;
 
@@ -101,9 +103,7 @@ class _ImageTabState extends State<ImageTab> {
       if (mounted) setState(() => _proc = p);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No se pudo leer la imagen')),
-        );
+        showToast(context, 'No se pudo leer la imagen');
       }
     }
     if (mounted) setState(() => _busy = false);
@@ -120,113 +120,97 @@ class _ImageTabState extends State<ImageTab> {
     if (!mounted) return;
     setState(() => _progress = null);
     if (!ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('No se pudo enviar')));
+      showToast(context, 'No se pudo enviar');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final sending = _progress != null;
-    return Column(
-      children: [
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: card(hi: true),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: AspectRatio(
-                    aspectRatio: _w / _h,
-                    child: _proc == null
-                        ? const ColoredBox(
-                            color: V.bg,
-                            child: Center(
-                              child: Text(
-                                'Sin imagen',
-                                style: TextStyle(color: V.dim),
-                              ),
-                            ),
-                          )
-                        : Image.memory(
-                            _proc!.preview,
-                            fit: BoxFit.fill,
-                            gaplessPlayback: true,
-                          ),
+    return SplitTab(
+      top: 12,
+      gap: 20,
+      preview: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: card(hi: true),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: AspectRatio(
+            aspectRatio: _w / _h,
+            child: _proc == null
+                ? ColoredBox(
+                    color: V.bg,
+                    child: Center(
+                      child: Text('Sin imagen', style: TextStyle(color: V.dim)),
+                    ),
+                  )
+                : Image.memory(
+                    _proc!.preview,
+                    fit: BoxFit.fill,
+                    gaplessPlayback: true,
                   ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              OutlineBtn(
-                label: _source == null ? 'Elegir imagen' : 'Cambiar imagen',
-                onTap: _busy || sending ? null : _pick,
-              ),
-              const SizedBox(height: 20),
-              const Text('Ajuste', style: label),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Seg('Cubrir', _cover, () {
-                    setState(() => _cover = true);
-                    _reprocess();
-                  }),
-                  const SizedBox(width: 8),
-                  Seg('Ajustar', !_cover, () {
-                    setState(() => _cover = false);
-                    _reprocess();
-                  }),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _cover
-                    ? 'Llena toda la pantalla y recorta lo que sobra.'
-                    : 'Muestra la imagen entera con bandas negras.',
-                style: const TextStyle(color: V.dim, fontSize: 12),
-              ),
-              if (sending) ...[
-                const SizedBox(height: 20),
-                LinearProgressIndicator(
-                  value: _progress,
-                  minHeight: 2,
-                  color: V.text,
-                  backgroundColor: V.border,
-                ),
-              ],
-            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              onPressed: widget.canSend && _proc != null && !sending && !_busy
-                  ? _send
-                  : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: V.text,
-                foregroundColor: V.bg,
-                disabledBackgroundColor: V.border,
-                disabledForegroundColor: V.dim,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              child: Text(
-                !widget.canSend
-                    ? 'Conectá la hebilla'
-                    : (sending ? 'Enviando…' : 'Enviar al display'),
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: AButton(
+          onPressed: widget.canSend && _proc != null && !sending && !_busy
+              ? _send
+              : null,
+          unaStyle: (_) => UnaButtonTheme(
+            backgroundColor: V.text,
+            foregroundColor: V.bg,
+            decoration: UnaTheme.of(
+              context,
+            ).buttonDecoration(radius: BorderRadius.circular(6)),
+          ),
+          child: Text(
+            !widget.canSend
+                ? 'Conectá la hebilla'
+                : (sending ? 'Enviando…' : 'Enviar al display'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
+      ),
+      children: [
+        OutlineBtn(
+          label: _source == null ? 'Elegir imagen' : 'Cambiar imagen',
+          onTap: _busy || sending ? null : _pick,
+        ),
+        const SizedBox(height: 20),
+        Text('Ajuste', style: label),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Seg('Cubrir', _cover, () {
+              setState(() => _cover = true);
+              _reprocess();
+            }),
+            const SizedBox(width: 8),
+            Seg('Ajustar', !_cover, () {
+              setState(() => _cover = false);
+              _reprocess();
+            }),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _cover
+              ? 'Llena toda la pantalla y recorta lo que sobra.'
+              : 'Muestra la imagen entera con bandas negras.',
+          style: TextStyle(color: V.dim, fontSize: 12),
+        ),
+        if (sending) ...[
+          const SizedBox(height: 20),
+          AProgressBar(
+            value: _progress,
+            height: 2,
+            color: V.text,
+            trackColor: V.border,
+          ),
+        ],
       ],
     );
   }
@@ -241,12 +225,13 @@ class OutlineBtn extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     width: double.infinity,
     height: 44,
-    child: OutlinedButton(
+    child: AButton.outline(
       onPressed: onTap,
-      style: OutlinedButton.styleFrom(
+      unaStyle: (_) => UnaButtonTheme(
         foregroundColor: V.text,
-        side: const BorderSide(color: V.borderHi),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        decoration: UnaTheme.of(
+          context,
+        ).buttonDecoration(radius: BorderRadius.circular(6)),
       ),
       child: Text(label),
     ),

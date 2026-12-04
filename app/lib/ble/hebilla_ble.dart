@@ -49,6 +49,9 @@ class HebillaBle extends ChangeNotifier {
 
   /// Porcentaje de batería (0–100). Null hasta que la placa lo informa.
   final battery = ValueNotifier<int?>(null);
+
+  /// Tama: [comida, ánimo, energía, limpieza, popós, nivel, dormido]. Null fuera del juego.
+  final tama = ValueNotifier<List<int>?>(null);
   StreamSubscription<List<int>>? _ackSub;
   StreamSubscription<List<int>>? _doomSub;
   final _hudIdx = Uint8List(320 * 32);
@@ -278,6 +281,7 @@ class HebillaBle extends ChangeNotifier {
     _doomSub = null;
     doomHud.value = null;
     battery.value = null;
+    tama.value = null;
     state = LinkState.disconnected;
     notifyListeners();
     // Si se cortó solo (fuera de alcance, apagada…), vuelve a conectarse.
@@ -368,6 +372,9 @@ class HebillaBle extends ChangeNotifier {
       if (j is! Map) return;
       if (j['b'] is int) brightness.value = j['b'] as int;
       if (j['bat'] is int) battery.value = (j['bat'] as int).clamp(0, 100);
+      if (j['t'] is List && (j['t'] as List).length >= 7) {
+        tama.value = [for (final v in j['t'] as List) (v as num).toInt()];
+      }
     } catch (_) {}
   }
 
@@ -539,6 +546,7 @@ class HebillaBle extends ChangeNotifier {
   }
 
   /// Tecla del control: 1=arriba 2=abajo 3=izquierda 4=derecha 5=A 6=B.
+  /// Tama: 9=comer 10=jugar 11=luz 12=bañar 13=mimar.
   Future<void> sendKey(int key) async {
     try {
       await _input?.write([key], withoutResponse: true);
@@ -633,6 +641,7 @@ class HebillaBle extends ChangeNotifier {
     score.dispose();
     brightness.dispose();
     battery.dispose();
+    tama.dispose();
     gameOver.dispose();
     doomHud.dispose();
     _ackSub?.cancel();

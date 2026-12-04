@@ -1,18 +1,15 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../ble/hebilla_ble.dart';
 import '../theme.dart';
+import '../ui/adaptive.dart';
 
 Future<void> showDeviceSheet(BuildContext context, HebillaBle ble) {
   ble.startScan();
-  return showModalBottomSheet(
-    context: context,
-    backgroundColor: V.bg,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-      side: BorderSide(color: V.border),
-    ),
+  return showASheet<void>(
+    context,
+    unaBackground: V.bg,
     builder: (_) => _DeviceSheet(ble: ble),
   ).whenComplete(ble.stopScan);
 }
@@ -40,20 +37,10 @@ class _DeviceSheet extends StatelessWidget {
                 StreamBuilder<bool>(
                   stream: ble.isScanning,
                   builder: (_, s) => s.data == true
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.5,
-                            color: V.muted,
-                          ),
-                        )
-                      : TextButton(
+                      ? ASpinner(size: 14, color: V.muted)
+                      : AButton.ghost(
                           onPressed: ble.startScan,
-                          child: const Text(
-                            'Buscar de nuevo',
-                            style: TextStyle(color: V.text),
-                          ),
+                          child: const Text('Buscar de nuevo'),
                         ),
                 ),
               ],
@@ -64,7 +51,7 @@ class _DeviceSheet extends StatelessWidget {
               builder: (_, s) {
                 final r = s.data ?? [];
                 if (r.isEmpty) {
-                  return const Padding(
+                  return Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: Text(
                       'Buscando "Hebilla"…\n\nPrimera vez: mantené BOOT 2 s en la hebilla; muestra un código para emparejar.',
@@ -104,9 +91,9 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
-    child: InkWell(
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: card(),
@@ -114,7 +101,7 @@ class _Tile extends StatelessWidget {
           children: [
             Text(name, style: const TextStyle(fontWeight: FontWeight.w500)),
             const Spacer(),
-            Text(sub, style: const TextStyle(color: V.muted, fontSize: 12)),
+            Text(sub, style: TextStyle(color: V.muted, fontSize: 12)),
           ],
         ),
       ),

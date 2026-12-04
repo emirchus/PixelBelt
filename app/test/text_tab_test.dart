@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:pixelbelt/ui/adaptive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pixelbelt/screens/text_tab.dart';
 import 'package:pixelbelt/theme.dart';
@@ -11,9 +12,9 @@ void main() {
 
     Map<String, dynamic>? sent;
     await tester.pumpWidget(
-      MaterialApp(
-        theme: pixelTheme(),
-        home: Scaffold(
+      AdaptiveApp(
+        mode: AppMode.dark,
+        home: AScaffold(
           body: TextTab(
             canSend: true,
             onSend: (cmd) async {
